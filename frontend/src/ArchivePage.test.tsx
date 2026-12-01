@@ -170,6 +170,8 @@ describe("Archive", () => {
     fireEvent.click(screen.getByRole("button", { name: "Search" }));
     await screen.findByTestId("archive-row-m300");
     expect(requests[requests.length - 1]).toContain("q=golf");
+    expect(window.localStorage.getItem("snipebot.archiveSort")).toBe('{"column":"price","direction":"asc"}');
+    window.localStorage.removeItem("snipebot.archiveSort");
   });
 
   it("shows an archived listing with photos, description and versions", async () => {
@@ -206,5 +208,28 @@ describe("Archive", () => {
     expect(
       (screen.getByRole("link", { name: "Open on Marktplaats" }) as HTMLAnchorElement).href,
     ).toBe(summary.url);
+  });
+
+  it("keeps a listing opened from a car search inside that search", async () => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/archive/3")) {
+        return jsonResponse(detail);
+      }
+      return backgroundResponse(url);
+    });
+
+    window.history.pushState({}, "", "/searches/7/listings/3");
+    render(<App />);
+
+    expect(await screen.findByRole("heading", { name: "Volkswagen Golf 300" })).toBeTruthy();
+    const back = screen.getByRole("link", { name: /^← / });
+    expect(back.getAttribute("href")).toBe("/searches/7");
+    expect(back.textContent).toBe("← Golf GTI");
+    expect(screen.queryByRole("button", { name: "Delete from archive" })).toBeNull();
+    expect(screen.getByTestId("archive-duplicates").querySelector("a")?.getAttribute("href")).toBe(
+      "/searches/7/listings/9",
+    );
+    expect(screen.getByRole("link", { name: "Car searches" }).getAttribute("aria-current")).toBe("page");
   });
 });

@@ -195,10 +195,69 @@ function numericAttribute(listing: MarketplaceListing, key: string): number | nu
   return listing.attributes[key] && Number.isFinite(value) ? value : null;
 }
 
-type ListingSort = { column: ListingSortColumn; direction: "asc" | "desc" };
+export type SortState<C extends string> = { column: C; direction: "asc" | "desc" };
 
 export const PAGE_SIZES = [25, 50, 100] as const;
 const PAGE_SIZE_KEY = "snipebot.listingsPageSize";
+const SORT_KEY = "snipebot.listingsSort";
+
+const LISTING_SORT_LABELS: Record<ListingSortColumn, string> = {
+  first_seen: "First seen",
+  price: "Price",
+  year: "Year",
+  mileage: "Mileage",
+  distance: "Distance",
+  title: "Title",
+};
+
+// Sort order, remembered per list across visits.
+export function storedSort<C extends string>(key: string, columns: readonly C[], fallback: SortState<C>): SortState<C> {
+  try {
+    const stored = JSON.parse(window.localStorage.getItem(key) ?? "null");
+    if (columns.includes(stored?.column) && (stored.direction === "asc" || stored.direction === "desc")) {
+      return { column: stored.column, direction: stored.direction };
+    }
+  } catch {
+    // Ignore a damaged value; the default applies.
+  }
+  return fallback;
+}
+
+export function saveSort<C extends string>(key: string, sort: SortState<C>) {
+  window.localStorage.setItem(key, JSON.stringify(sort));
+}
+
+// Column headers are hidden on a phone; this select sorts the list there.
+export function SortSelect<C extends string>({
+  value,
+  labels,
+  onChange,
+}: {
+  value: SortState<C>;
+  labels: Record<C, string>;
+  onChange: (sort: SortState<C>) => void;
+}) {
+  return (
+    <label className="listings-sort-select">
+      Sort
+      <select
+        value={`${value.column}:${value.direction}`}
+        onChange={(event) => {
+          const [column, direction] = event.target.value.split(":");
+          onChange({ column: column as C, direction: direction as "asc" | "desc" });
+        }}
+      >
+        {(Object.keys(labels) as C[]).flatMap((column) =>
+          (["desc", "asc"] as const).map((direction) => (
+            <option key={`${column}:${direction}`} value={`${column}:${direction}`}>
+              {labels[column]} {direction === "asc" ? "↑" : "↓"}
+            </option>
+          )),
+        )}
+      </select>
+    </label>
+  );
+}
 
 // Cars per page, remembered per list; null shows all at once.
 export function storedPageSize(key: string): number | null {
@@ -815,12 +874,12 @@ function SearchOverview({ onNavigate }: { onNavigate: (href: string) => void }) 
                           </span>
                           {search.cheapest.archive_id ? (
                             <a
-                              href={`/archive/${search.cheapest.archive_id}`}
+                              href={`/searches/${search.id}/listings/${search.cheapest.archive_id}`}
                               className="search-stat-sub search-cheapest-title"
                               title={search.cheapest.title}
                               onClick={(event) => {
                                 event.preventDefault();
-                                onNavigate(`/archive/${search.cheapest?.archive_id}`);
+                                onNavigate(`/searches/${search.id}/listings/${search.cheapest?.archive_id}`);
                               }}
                             >
                               {search.cheapest.title}
@@ -1008,7 +1067,12 @@ function SearchDetail({
   const [ceiling, setCeiling] = useState("");
   const [unknownPolicy, setUnknownPolicy] = useState<UnknownPolicy>("include");
   const [distanceFrom, setDistanceFrom] = useState<string | null>(null);
-  const [listingSort, setListingSort] = useState<ListingSort>({ column: "first_seen", direction: "desc" });
+  const [listingSort, setListingSort] = useState<SortState<ListingSortColumn>>(() =>
+    storedSort(SORT_KEY, Object.keys(LISTING_SORT_LABELS) as ListingSortColumn[], {
+      column: "first_seen",
+      direction: "desc",
+    }),
+  );
   const [pageSize, setPageSize] = useState<number | null>(() => storedPageSize(PAGE_SIZE_KEY));
   const [page, setPage] = useState(1);
   const [busy, setBusy] = useState(false);
@@ -1098,6 +1162,12 @@ function SearchDetail({
     }
   }
 
+  function changeSort(sort: SortState<ListingSortColumn>) {
+    saveSort(SORT_KEY, sort);
+    setListingSort(sort);
+    setPage(1);
+  }
+
   function changePageSize(value: string) {
     const next = value === "all" ? null : Number(value);
     window.localStorage.setItem(PAGE_SIZE_KEY, value);
@@ -1121,13 +1191,9 @@ function SearchDetail({
         <button
           type="button"
           className="sort-button"
-          onClick={() => {
-            setListingSort({
-              column,
-              direction: active && listingSort.direction === "asc" ? "desc" : "asc",
-            });
-            setPage(1);
-          }}
+          onClick={() =>
+            changeSort({ column, direction: active && listingSort.direction === "asc" ? "desc" : "asc" })
+          }
         >
           {label}{" "}
           <span className="sort-indicator">{active ? (listingSort.direction === "asc" ? "↑" : "↓") : "↕"}</span>
@@ -1282,6 +1348,7 @@ function SearchDetail({
           <h2>
             Listings <span className="listings-count">{total}</span>
           </h2>
+          <SortSelect value={listingSort} labels={LISTING_SORT_LABELS} onChange={changeSort} />
           <label className="listings-page-size">
             Per page
             <select
@@ -1327,7 +1394,7 @@ function SearchDetail({
                         <div className="listing-main">
                           {listing.archive_id ? (
                             <a
-                              href={`/archive/${listing.archive_id}`}
+                              href={`/searches/${searchId}/listings/${listing.archive_id}`}
                               className="product-link listing-title"
                               title={listing.title}
                               onClick={(event) => {
@@ -1335,7 +1402,7 @@ function SearchDetail({
                                   return;
                                 }
                                 event.preventDefault();
-                                onNavigate(`/archive/${listing.archive_id}`);
+                                onNavigate(`/searches/${searchId}/listings/${listing.archive_id}`);
                               }}
                             >
                               {listing.title}
@@ -1431,7 +1498,9 @@ function SearchDetail({
                         </div>
                       )}
                     </td>
-                    <td className="num muted">{formatShortDate(listing.first_seen_at)}</td>
+                    <td className="num muted" data-label="First seen">
+                      {formatShortDate(listing.first_seen_at)}
+                    </td>
                   </tr>
                 ))}
               </tbody>

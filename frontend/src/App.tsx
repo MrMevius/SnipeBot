@@ -680,7 +680,7 @@ type Route =
   | { kind: "overview" }
   | { kind: "add-product" }
   | { kind: "detail"; itemId: number }
-  | { kind: "searches"; searchId: number | null }
+  | { kind: "searches"; searchId: number | null; listingId?: number }
   | { kind: "archive"; archiveId: number | null };
 
 type SettingsFormState = {
@@ -974,6 +974,10 @@ function parseRoute(pathname: string): Route {
   const match = pathname.match(/^\/products\/(\d+)$/);
   if (match) {
     return { kind: "detail", itemId: Number(match[1]) };
+  }
+  const listingMatch = pathname.match(/^\/searches\/(\d+)\/listings\/(\d+)\/?$/);
+  if (listingMatch) {
+    return { kind: "searches", searchId: Number(listingMatch[1]), listingId: Number(listingMatch[2]) };
   }
   const searchMatch = pathname.match(/^\/searches(?:\/(\d+))?\/?$/);
   if (searchMatch) {
@@ -2008,6 +2012,23 @@ export function App() {
     return (
       <ArchivePage
         archiveId={route.archiveId}
+        onNavigate={navigate}
+        menubar={
+          <GlobalTopMenubar
+            items={globalMenuItems}
+            menuOpen={menuOpen}
+            onToggleMenu={() => setMenuOpen((previous) => !previous)}
+          />
+        }
+      />
+    );
+  }
+
+  if (route.kind === "searches" && route.listingId !== undefined) {
+    return (
+      <ArchivePage
+        archiveId={route.listingId}
+        searchId={route.searchId}
         onNavigate={navigate}
         menubar={
           <GlobalTopMenubar

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { vi } from "vitest";
 
 import { App } from "./App";
@@ -241,7 +241,7 @@ describe("Marktplaats searches", () => {
     expect(row.replace(/\s/g, " ")).toContain("Alerts≤ € 45.000");
     const cheapest = screen.getByTestId("search-cheapest-7");
     expect(cheapest.textContent?.replace(/\s/g, " ")).toContain("€ 21.000 · Marktplaats");
-    expect(cheapest.querySelector("a")?.getAttribute("href")).toBe("/archive/3");
+    expect(cheapest.querySelector("a")?.getAttribute("href")).toBe("/searches/7/listings/3");
   });
 
   it("offers the variant filter for the Tesla Model 3 only", async () => {
@@ -434,5 +434,16 @@ describe("Marktplaats searches", () => {
     await waitFor(() => expect(requested[requested.length - 1]).toBe("?include_gone=false&sort=price&direction=desc"));
     expect(window.localStorage.getItem("snipebot.listingsPageSize")).toBe("all");
     window.localStorage.removeItem("snipebot.listingsPageSize");
+
+    fireEvent.change(screen.getByLabelText("Sort"), { target: { value: "mileage:asc" } });
+    await waitFor(() => expect(requested[requested.length - 1]).toContain("sort=mileage&direction=asc"));
+
+    // The chosen order is remembered for the next visit.
+    cleanup();
+    requested.length = 0;
+    render(<App />);
+    await screen.findByTestId("listing-row-m1");
+    expect(requested[0]).toContain("sort=mileage&direction=asc&page=1");
+    window.localStorage.removeItem("snipebot.listingsSort");
   });
 });
