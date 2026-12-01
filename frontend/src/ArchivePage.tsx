@@ -1,7 +1,17 @@
 import { ReactNode, useCallback, useEffect, useState } from "react";
 
 import { TrendChart } from "./App";
-import { CountryFlag, PAGE_SIZES, formatShortDate, listingCountry, storedPageSize } from "./SearchesPage";
+import {
+  CountryFlag,
+  PAGE_SIZES,
+  SortSelect,
+  SortState,
+  formatShortDate,
+  listingCountry,
+  saveSort,
+  storedPageSize,
+  storedSort,
+} from "./SearchesPage";
 import {
   ArchiveCar,
   ArchiveItemDetail,
@@ -20,6 +30,16 @@ import {
 } from "./api/client";
 
 const PAGE_SIZE_KEY = "snipebot.archivePageSize";
+const SORT_KEY = "snipebot.archiveSort";
+
+const SORT_LABELS: Record<SortColumn, string> = {
+  gone: "Gone",
+  first_seen: "First seen",
+  price: "Last price",
+  year: "Year",
+  mileage: "Mileage",
+  title: "Title",
+};
 
 type SortColumn = NonNullable<ArchiveQuery["sort"]>;
 
@@ -80,8 +100,9 @@ function ArchiveList({ onNavigate }: { onNavigate: (href: string) => void }) {
   const [appliedText, setAppliedText] = useState("");
   const [searchId, setSearchId] = useState("");
   const [platform, setPlatform] = useState("");
-  const [sort, setSort] = useState<SortColumn>("gone");
-  const [direction, setDirection] = useState<"asc" | "desc">("desc");
+  const [{ column: sort, direction }, setSortState] = useState<SortState<SortColumn>>(() =>
+    storedSort(SORT_KEY, Object.keys(SORT_LABELS) as SortColumn[], { column: "gone", direction: "desc" }),
+  );
   const [pageSize, setPageSize] = useState<number | null>(() => storedPageSize(PAGE_SIZE_KEY));
   const [pageNumber, setPageNumber] = useState(1);
   const [page, setPage] = useState<ArchiveListResponse | null>(null);
@@ -118,6 +139,12 @@ function ArchiveList({ onNavigate }: { onNavigate: (href: string) => void }) {
     };
   }, [appliedText, searchId, platform, sort, direction, pageSize, pageNumber]);
 
+  function changeSort(next: SortState<SortColumn>) {
+    saveSort(SORT_KEY, next);
+    setSortState(next);
+    setPageNumber(1);
+  }
+
   function sortHeader(column: SortColumn, label: string, className?: string) {
     const active = sort === column;
     return (
@@ -125,11 +152,7 @@ function ArchiveList({ onNavigate }: { onNavigate: (href: string) => void }) {
         <button
           type="button"
           className="sort-button"
-          onClick={() => {
-            setPageNumber(1);
-            setDirection(active && direction === "asc" ? "desc" : "asc");
-            setSort(column);
-          }}
+          onClick={() => changeSort({ column, direction: active && direction === "asc" ? "desc" : "asc" })}
         >
           {label}{" "}
           <span className="sort-indicator">{active ? (direction === "asc" ? "↑" : "↓") : "↕"}</span>
@@ -235,6 +258,7 @@ function ArchiveList({ onNavigate }: { onNavigate: (href: string) => void }) {
           <h2>
             Cars <span className="listings-count">{page?.total ?? 0}</span>
           </h2>
+          <SortSelect value={{ column: sort, direction }} labels={SORT_LABELS} onChange={changeSort} />
           <label className="listings-page-size">
             Per page
             <select value={pageSize === null ? "all" : String(pageSize)} onChange={(event) => changePageSize(event.target.value)}>
@@ -337,7 +361,7 @@ function ArchiveList({ onNavigate }: { onNavigate: (href: string) => void }) {
                           <span>{car.city ?? "–"}</span>
                         </div>
                       </td>
-                      <td className="num">
+                      <td className="num" data-label="Gone">
                         {car.gone_at ? formatShortDate(car.gone_at) : "online"}
                         <div className="compact-cell-sub muted">since {formatShortDate(car.first_seen_at)}</div>
                       </td>
@@ -561,11 +585,15 @@ function VersionList({ item }: { item: ArchiveItemDetail }) {
   );
 }
 
+// One saved listing page. Opened from a car search (searchId set) it belongs to
+// that search: back link, links and actions stay there, not in the archive.
 function ArchiveDetail({
   archiveId,
+  searchId,
   onNavigate,
 }: {
   archiveId: number;
+  searchId: number | null;
   onNavigate: (href: string) => void;
 }) {
   const [item, setItem] = useState<ArchiveItemDetail | null>(null);
@@ -606,9 +634,13 @@ function ArchiveDetail({
     }
   }
 
+  const detailHref = (id: number) => (searchId === null ? `/archive/${id}` : `/searches/${searchId}/listings/${id}`);
+  const backHref = searchId === null ? "/archive" : `/searches/${searchId}`;
+  const backLabel =
+    searchId === null ? "Archive" : (item?.searches.find((search) => search.id === searchId)?.name ?? "Car search");
   const back = (
-    <a href="/archive" className="product-link" onClick={navigateLink("/archive", onNavigate)}>
-      ← Archive
+    <a href={backHref} className="product-link" onClick={navigateLink(backHref, onNavigate)}>
+      ← {backLabel}
     </a>
   );
 
@@ -665,9 +697,11 @@ function ArchiveDetail({
             <button type="button" className="secondary" onClick={() => void handleRefresh()}>
               Fetch again
             </button>
-            <button type="button" className="danger" onClick={() => void handleDelete()}>
-              Delete from archive
-            </button>
+            {searchId === null && (
+              <button type="button" className="danger" onClick={() => void handleDelete()}>
+                Delete from archive
+              </button>
+            )}
           </div>
         </div>
         {item.status === "pending" && (
@@ -689,7 +723,7 @@ function ArchiveDetail({
             <ul>
               {item.duplicates.map((other) => (
                 <li key={other.id}>
-                  <a href={`/archive/${other.id}`} onClick={navigateLink(`/archive/${other.id}`, onNavigate)}>
+                  <a href={detailHref(other.id)} onClick={navigateLink(detailHref(other.id), onNavigate)}>
                     {platformLabel(other.marketplace)}: {other.title}
                   </a>{" "}
                   · {formatEuro(other.price)}
@@ -814,10 +848,12 @@ function ArchiveDetail({
 
 export function ArchivePage({
   archiveId,
+  searchId = null,
   onNavigate,
   menubar,
 }: {
   archiveId: number | null;
+  searchId?: number | null;
   onNavigate: (href: string) => void;
   menubar: ReactNode;
 }) {
@@ -827,7 +863,7 @@ export function ArchivePage({
       {archiveId === null ? (
         <ArchiveList onNavigate={onNavigate} />
       ) : (
-        <ArchiveDetail key={archiveId} archiveId={archiveId} onNavigate={onNavigate} />
+        <ArchiveDetail key={archiveId} archiveId={archiveId} searchId={searchId} onNavigate={onNavigate} />
       )}
     </main>
   );

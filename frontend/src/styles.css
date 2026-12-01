@@ -2159,3 +2159,144 @@ a.platform-badge:hover {
 .flag-at { background: linear-gradient(#ed2939 33.3%, #fff 33.3% 66.6%, #ed2939 66.6%); }
 .flag-it { background: linear-gradient(90deg, #009246 33.3%, #fff 33.3% 66.6%, #ce2b37 66.6%); }
 .flag-pl { background: linear-gradient(#fff 50%, #dc143c 50%); }
+
+.listings-sort-select {
+  display: none;
+}
+
+@media (max-width: 640px) {
+  .container {
+    margin: 12px auto;
+    padding: 0 10px;
+  }
+
+  .panel,
+  .searches-panel {
+    padding: 12px;
+    margin-bottom: 10px;
+  }
+
+  .listings-toolbar {
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+
+  .listings-toolbar h2 {
+    flex: 1 0 100%;
+    font-size: 18px;
+  }
+
+  .listings-sort-select {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    color: var(--muted);
+    font-size: 13px;
+  }
+
+  .listings-sort-select select {
+    width: auto;
+  }
+
+  .listings-page-size {
+    margin-left: auto;
+  }
+
+  .search-detail-title h1 {
+    font-size: 20px;
+  }
+
+  .search-detail-stats {
+    width: 100%;
+  }
+
+  .search-detail-stats > div {
+    flex: 1 1 0;
+  }
+
+  .archive-filter-row input {
+    flex-basis: 100%;
+  }
+
+  .archive-filter-row select {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  /* Each row becomes a card: photo on the left, title, then the values. */
+  .listings-table,
+  .listings-table tbody {
+    display: block;
+  }
+
+  .listings-table thead {
+    display: none;
+  }
+
+  .listings-table tbody tr {
+    position: relative;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 12px;
+    min-height: 84px;
+    padding: 10px 0 10px 98px;
+    border-bottom: 1px solid rgba(37, 51, 70, 0.6);
+  }
+
+  .listings-table td {
+    display: block;
+    padding: 0;
+    border: 0;
+  }
+
+  .listings-table td:first-child {
+    flex: 1 0 100%;
+  }
+
+  .listings-table .num {
+    text-align: left;
+  }
+
+  .listings-table td[data-label]::before {
+    content: attr(data-label) " ";
+    color: var(--muted);
+  }
+
+  .listings-table td .compact-cell-sub {
+    display: inline;
+    margin-left: 4px;
+  }
+
+  .listing-cell {
+    min-width: 0;
+  }
+
+  .listings-table .listing-platforms {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+
+  .listings-table .listing-location {
+    display: inline-flex;
+  }
+
+  .listing-thumb {
+    position: absolute;
+    top: 10px;
+    left: 0;
+    width: 86px;
+    height: 64px;
+  }
+
+  .listing-title {
+    max-width: none;
+  }
+
+  .archive-header h1 {
+    font-size: 22px;
+    line-height: 1.25;
+  }
+}
