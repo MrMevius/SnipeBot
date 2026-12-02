@@ -1,4 +1,6 @@
 import json
+from collections import Counter
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Annotated, Literal
@@ -20,8 +22,8 @@ from snipebot.api.deps import (
     get_request_identity,
 )
 from snipebot.core.metrics import metrics
-from snipebot.domain.listing_highlights import car_highlights
-from snipebot.domain.marketplace_archive import archive_ids_for, item_descriptions
+from snipebot.domain.listing_highlights import AWD, RWD, TOW_HITCH, body_color, car_highlights
+from snipebot.domain.marketplace_archive import archive_ids_for, item_colors, item_descriptions
 from snipebot.domain.marketplace_searches import (
     MergedOption,
     cheapest_listing,
@@ -239,6 +241,16 @@ class ListingResponse(BaseModel):
     also_listed: list[AlsoListedResponse] = []
     # Details that tell cars apart (drive, tow hitch), from all the car's listings.
     highlights: list[str] = []
+    # Body colour group ("White", "Grey/silver", ...), when a listing states it.
+    color: str | None = None
+
+
+class ListingFacetsResponse(BaseModel):
+    """What the cars of a search offer to filter on, before filtering."""
+
+    colors: list[str]
+    drives: list[str]
+    tow_hitch: int
 
 
 class ListingListResponse(BaseModel):
@@ -250,6 +262,7 @@ class ListingListResponse(BaseModel):
     page_size: int | None
     # Name of the place distances are measured from (straight line), if set.
     distance_from: str | None = None
+    facets: ListingFacetsResponse | None = None
 
 
 def _raise_for_marketplace(exc: MarketplaceError) -> None:
@@ -586,6 +599,41 @@ def _sort_cars(
     return [car for _, car in present] + [car for value, car in keyed if value is None]
 
 
+@dataclass
+class _CarFacts:
+    highlights: list[str]
+    color: str | None
+
+
+def _car_facts(
+    car: list[MarketplaceListing], descriptions: dict[str, str], colors: dict[str, str]
+) -> _CarFacts:
+    attributes = [json.loads(row.attributes_json or "{}") for row in car]
+    highlights = car_highlights(
+        (row.title, row_attributes, descriptions.get(row.item_id)) for row, row_attributes in zip(car, attributes)
+    )
+    # The saved page states the colour more often than a platform's search results.
+    found = (colors.get(row.item_id) or body_color(row_attributes) for row, row_attributes in zip(car, attributes))
+    return _CarFacts(highlights=highlights, color=next((color for color in found if color), None))
+
+
+def _facets(cars: list[list[MarketplaceListing]], facts: dict[int, _CarFacts]) -> ListingFacetsResponse:
+    colors = Counter(facts[car[0].id].color for car in cars if facts[car[0].id].color)
+    drives = {drive for car in cars for drive in facts[car[0].id].highlights if drive in (AWD, RWD)}
+    return ListingFacetsResponse(
+        colors=[color for color, _ in sorted(colors.items(), key=lambda item: (-item[1], item[0]))],
+        drives=sorted(drives),
+        tow_hitch=sum(TOW_HITCH in facts[car[0].id].highlights for car in cars),
+    )
+
+
+def _in_range(value: float | None, low: int | None, high: int | None) -> bool:
+    """A bound excludes cars that do not state the value."""
+    if low is None and high is None:
+        return True
+    return value is not None and (low is None or value >= low) and (high is None or value <= high)
+
+
 @router.get("/{search_id}/listings", response_model=ListingListResponse)
 def get_listings(
     search_id: int,
@@ -594,31 +642,56 @@ def get_listings(
     direction: Literal["asc", "desc"] = "asc",
     page: int = Query(default=1, ge=1),
     page_size: int | None = Query(default=None, ge=1, le=500),
+    color: str | None = None,
+    drive: Literal["AWD", "RWD"] | None = None,
+    tow_hitch: bool = False,
+    year_min: int | None = None,
+    year_max: int | None = None,
+    mileage_max: int | None = Query(default=None, ge=0),
+    max_distance_km: int | None = Query(default=None, ge=0),
     identity: RequestIdentity = Depends(get_request_identity),
     db_session: Session = Depends(get_db_session),
 ) -> ListingListResponse:
-    """Cars of a search, all at once or one page at a time (``page_size``)."""
+    """Cars of a search, filtered on what the listings state, all at once or one page at a time."""
     search = _get_owned_search(db_session, identity, search_id)
     now = datetime.now(UTC)
     cars = list_search_cars(db_session, search)
     if not include_gone:
         cars = [car for car in cars if car[0].gone_at is None]
+    item_ids = [row.item_id for car in cars for row in car]
+    descriptions = item_descriptions(db_session, owner_id=identity.owner_id, item_ids=item_ids)
+    colors = item_colors(db_session, owner_id=identity.owner_id, item_ids=item_ids)
+    facts = {car[0].id: _car_facts(car, descriptions, colors) for car in cars}
+    facets = _facets(cars, facts)
+    cars = [
+        car
+        for car in cars
+        if (color is None or facts[car[0].id].color == color)
+        and (drive is None or drive in facts[car[0].id].highlights)
+        and (not tow_hitch or TOW_HITCH in facts[car[0].id].highlights)
+        and _in_range(_car_sort_value(car, "year"), year_min, year_max)
+        and _in_range(_car_sort_value(car, "mileage"), None, mileage_max)
+        and _in_range(
+            car[0].distance_meters / 1000 if car[0].distance_meters is not None else None, None, max_distance_km
+        )
+    ]
     if sort is not None:
         cars = _sort_cars(cars, sort, direction)
     total = len(cars)
     if page_size is not None:
         cars = cars[(page - 1) * page_size : page * page_size]
-    item_ids = [row.item_id for car in cars for row in car]
-    archive_ids = archive_ids_for(db_session, owner_id=identity.owner_id, item_ids=item_ids)
-    descriptions = item_descriptions(db_session, owner_id=identity.owner_id, item_ids=item_ids)
+    archive_ids = archive_ids_for(
+        db_session, owner_id=identity.owner_id, item_ids=[row.item_id for car in cars for row in car]
+    )
     home = home_location()
     return ListingListResponse(
         search_id=search.id,
         distance_from=home.name if home is not None else None,
-        items=[_car_response(car, now, archive_ids, descriptions) for car in cars],
+        items=[_car_response(car, now, archive_ids, facts[car[0].id]) for car in cars],
         total=total,
         page=page if page_size is not None else 1,
         page_size=page_size,
+        facets=facets,
     )
 
 
@@ -626,7 +699,7 @@ def _car_response(
     car: list[MarketplaceListing],
     now: datetime,
     archive_ids: dict[str, int],
-    descriptions: dict[str, str] | None = None,
+    facts: _CarFacts,
 ) -> ListingResponse:
     """The main listing of a car, with the car's other platforms."""
     main, others = car[0], car[1:]
@@ -636,10 +709,8 @@ def _car_response(
         response.archive_id = next((archive_ids[row.item_id] for row in others if row.item_id in archive_ids), None)
     response.first_seen_at = first.first_seen_at
     response.is_new = is_listing_new(first, now)
-    response.highlights = car_highlights(
-        (row.title, json.loads(row.attributes_json or "{}"), (descriptions or {}).get(row.item_id))
-        for row in car
-    )
+    response.highlights = facts.highlights
+    response.color = facts.color
     response.also_listed = [
         AlsoListedResponse(
             id=row.id,

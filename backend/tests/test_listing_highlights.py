@@ -1,4 +1,11 @@
-from snipebot.domain.listing_highlights import car_highlights, description_has_tow_hitch, drive, has_tow_hitch
+from snipebot.domain.listing_highlights import (
+    body_color,
+    car_highlights,
+    color_bucket,
+    description_has_tow_hitch,
+    drive,
+    has_tow_hitch,
+)
 
 
 def test_drive_from_title_field_or_variant() -> None:
@@ -54,3 +61,28 @@ def test_tow_hitch_in_description() -> None:
     assert all(description_has_tow_hitch(text) for text in stated)
     assert not any(description_has_tow_hitch(text) for text in denied)
     assert has_tow_hitch("Tesla Model 3", {}, "Opties: trekhaak, navigatie")
+
+
+def test_color_buckets_across_languages() -> None:
+    assert [color_bucket(value) for value in ("Wit", "Weiß", "Zilver of Grijs", "Grau", "Rot", "Pearl White Metallic", "Oranje", "", None)] == [
+        "White",
+        "White",
+        "Grey/silver",
+        "Grey/silver",
+        "Red",
+        "White",
+        "Other",
+        None,
+        None,
+    ]
+
+
+def test_body_color_prefers_the_saved_page() -> None:
+    groups = [
+        {"label": "Kleur", "items": [{"label": "Interieur", "key": "interiorColor", "value": "Zwart"}]},
+        {"label": "Uiterlijk", "items": [{"label": "Fabriekskleur", "value": "Stealth Grey"}, {"label": "Kleur", "value": "Rood"}]},
+    ]
+    assert body_color({"color": "Wit"}, groups) == "Red"
+    assert body_color({}, [{"items": [{"label": "Fabriekskleur", "value": "Stealth Grey"}]}]) == "Grey/silver"
+    assert body_color({}, [{"items": [{"label": "Umweltplakette", "value": "4 (Grün)"}]}]) is None
+    assert body_color({"color": "Wit"}) == "White"

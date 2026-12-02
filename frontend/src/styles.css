@@ -2160,6 +2160,37 @@ a.platform-badge:hover {
 .flag-it { background: linear-gradient(90deg, #009246 33.3%, #fff 33.3% 66.6%, #ce2b37 66.6%); }
 .flag-pl { background: linear-gradient(#fff 50%, #dc143c 50%); }
 
+.listing-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.listing-filters select {
+  width: auto;
+}
+
+.listing-filters input[type="text"] {
+  width: 128px;
+}
+
+.listing-filters .listing-filter-check {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.listing-filters .listing-filter-check input {
+  width: auto;
+  margin: 0;
+}
+
 .listings-sort-select {
   display: none;
 }
@@ -2293,6 +2324,12 @@ a.platform-badge:hover {
 
   .listing-title {
     max-width: none;
+  }
+
+  .listing-filters select,
+  .listing-filters input[type="text"] {
+    flex: 1 1 40%;
+    min-width: 0;
   }
 
   .archive-header h1 {
