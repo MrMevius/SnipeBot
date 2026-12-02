@@ -48,6 +48,7 @@ from snipebot.adapters.marketplaces.marktplaats_listing import (
 )
 from snipebot.core.config import Settings
 from snipebot.core.metrics import metrics
+from snipebot.domain.listing_highlights import body_color
 from snipebot.domain.same_car import group_same_cars
 from snipebot.persistence.models import (
     MarketplaceItem,
@@ -730,6 +731,24 @@ def item_descriptions(db_session: Session, *, owner_id: str, item_ids: list[str]
         )
     ).all()
     return {row.item_id: row.description_text for row in rows}
+
+
+def item_colors(db_session: Session, *, owner_id: str, item_ids: list[str]) -> dict[str, str]:
+    """Body colour per listing id from its saved page (listings without one are missing)."""
+    if not item_ids:
+        return {}
+    rows = db_session.execute(
+        select(MarketplaceItem.item_id, MarketplaceItem.attribute_groups_json).where(
+            MarketplaceItem.owner_id == owner_id,
+            MarketplaceItem.item_id.in_(item_ids),
+        )
+    ).all()
+    colors = {}
+    for row in rows:
+        color = body_color({}, json.loads(row.attribute_groups_json or "[]"))
+        if color is not None:
+            colors[row.item_id] = color
+    return colors
 
 
 def item_searches(

@@ -1,6 +1,8 @@
 import { FormEvent, MouseEvent, ReactNode, useCallback, useEffect, useRef, useState } from "react";
 
 import {
+  ListingFacets,
+  ListingFilters,
   ListingSortColumn,
   MarketplaceListing,
   MarketplaceSearch,
@@ -225,6 +227,122 @@ export function storedSort<C extends string>(key: string, columns: readonly C[],
 
 export function saveSort<C extends string>(key: string, sort: SortState<C>) {
   window.localStorage.setItem(key, JSON.stringify(sort));
+}
+
+const FILTERS_KEY = "snipebot.listingFilters";
+const NUMBER_FILTERS = [
+  ["yearMin", "Built from", "Built from"],
+  ["yearMax", "Built up to", "Built up to"],
+  ["mileageMax", "Max mileage (km)", "Max mileage km"],
+  ["maxDistanceKm", "Max distance (km)", "Max distance km"],
+] as const;
+type NumberFilter = (typeof NUMBER_FILTERS)[number][0];
+
+// List filters, remembered per search.
+function storedFilters(searchId: number): ListingFilters {
+  try {
+    const stored = JSON.parse(window.localStorage.getItem(`${FILTERS_KEY}.${searchId}`) ?? "{}");
+    return stored && typeof stored === "object" ? (stored as ListingFilters) : {};
+  } catch {
+    return {};
+  }
+}
+
+function hasFilters(filters: ListingFilters): boolean {
+  return Object.values(filters).some((value) => value !== undefined && value !== false && value !== "");
+}
+
+// Filters the cars of a search on what their listings state. Choices apply at once;
+// typed numbers after a short pause.
+function ListingFilterBar({
+  value,
+  facets,
+  onChange,
+}: {
+  value: ListingFilters;
+  facets: ListingFacets | null;
+  onChange: (filters: ListingFilters) => void;
+}) {
+  const [draft, setDraft] = useState<Record<NumberFilter, string>>(() => numberDraft(value));
+  const latest = useRef(value);
+  latest.current = value;
+
+  useEffect(() => {
+    setDraft(numberDraft(value));
+  }, [value]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const next: ListingFilters = { ...latest.current };
+      for (const [key] of NUMBER_FILTERS) {
+        const number = Number(draft[key].replace(/\./g, ""));
+        next[key] = draft[key].trim() && Number.isInteger(number) && number >= 0 ? number : undefined;
+      }
+      if (NUMBER_FILTERS.some(([key]) => next[key] !== latest.current[key])) {
+        onChange(next);
+      }
+    }, 500);
+    return () => window.clearTimeout(timer);
+  }, [draft, onChange]);
+
+  const colors = facets?.colors ?? [];
+  return (
+    <div className="listing-filters" role="group" aria-label="Filter listings">
+      <select
+        aria-label="Colour"
+        value={value.color ?? ""}
+        onChange={(event) => onChange({ ...value, color: event.target.value || undefined })}
+      >
+        <option value="">Any colour</option>
+        {[...colors, ...(value.color && !colors.includes(value.color) ? [value.color] : [])].map((color) => (
+          <option key={color} value={color}>
+            {color}
+          </option>
+        ))}
+      </select>
+      <select
+        aria-label="Drive"
+        value={value.drive ?? ""}
+        onChange={(event) =>
+          onChange({ ...value, drive: (event.target.value || undefined) as ListingFilters["drive"] })
+        }
+      >
+        <option value="">AWD or RWD</option>
+        <option value="AWD">AWD</option>
+        <option value="RWD">RWD</option>
+      </select>
+      {NUMBER_FILTERS.map(([key, label, placeholder]) => (
+        <input
+          key={key}
+          type="text"
+          inputMode="numeric"
+          aria-label={label}
+          placeholder={placeholder}
+          value={draft[key]}
+          onChange={(event) => setDraft({ ...draft, [key]: event.target.value })}
+        />
+      ))}
+      <label className="listing-filter-check">
+        <input
+          type="checkbox"
+          checked={value.towHitch ?? false}
+          onChange={(event) => onChange({ ...value, towHitch: event.target.checked || undefined })}
+        />
+        Tow hitch{facets ? ` (${facets.tow_hitch})` : ""}
+      </label>
+      {hasFilters(value) && (
+        <button type="button" className="secondary" onClick={() => onChange({})}>
+          Clear filters
+        </button>
+      )}
+    </div>
+  );
+}
+
+function numberDraft(filters: ListingFilters): Record<NumberFilter, string> {
+  return Object.fromEntries(
+    NUMBER_FILTERS.map(([key]) => [key, filters[key] === undefined ? "" : String(filters[key])]),
+  ) as Record<NumberFilter, string>;
 }
 
 // Column headers are hidden on a phone; this select sorts the list there.
@@ -1075,6 +1193,8 @@ function SearchDetail({
   );
   const [pageSize, setPageSize] = useState<number | null>(() => storedPageSize(PAGE_SIZE_KEY));
   const [page, setPage] = useState(1);
+  const [filters, setFilters] = useState<ListingFilters>(() => storedFilters(searchId));
+  const [facets, setFacets] = useState<ListingFacets | null>(null);
   const [busy, setBusy] = useState(false);
 
   const loadSearch = useCallback(async () => {
@@ -1105,16 +1225,18 @@ function SearchDetail({
         direction: listingSort.direction,
         page,
         pageSize,
+        filters,
       });
       setListings(listingPayload.items);
       setTotal(listingPayload.total ?? listingPayload.items.length);
+      setFacets(listingPayload.facets ?? null);
       setDistanceFrom(listingPayload.distance_from ?? null);
     } catch (err) {
       setError((err as Error).message);
     } finally {
       setLoaded(true);
     }
-  }, [searchId, listingSort, page, pageSize]);
+  }, [searchId, listingSort, page, pageSize, filters]);
 
   useEffect(() => {
     void loadSearch();
@@ -1161,6 +1283,15 @@ function SearchDetail({
       setBusy(false);
     }
   }
+
+  const changeFilters = useCallback(
+    (next: ListingFilters) => {
+      window.localStorage.setItem(`${FILTERS_KEY}.${searchId}`, JSON.stringify(next));
+      setFilters(next);
+      setPage(1);
+    },
+    [searchId],
+  );
 
   function changeSort(sort: SortState<ListingSortColumn>) {
     saveSort(SORT_KEY, sort);
@@ -1346,7 +1477,10 @@ function SearchDetail({
       <section className="panel searches-panel">
         <div className="listings-toolbar">
           <h2>
-            Listings <span className="listings-count">{total}</span>
+            Listings{" "}
+            <span className="listings-count">
+              {hasFilters(filters) && search ? `${total} of ${search.listing_count}` : total}
+            </span>
           </h2>
           <SortSelect value={listingSort} labels={LISTING_SORT_LABELS} onChange={changeSort} />
           <label className="listings-page-size">
@@ -1364,8 +1498,11 @@ function SearchDetail({
             </select>
           </label>
         </div>
+        <ListingFilterBar value={filters} facets={facets} onChange={changeFilters} />
         {listings.length === 0 ? (
-          <p className="muted">{loaded ? "No listings recorded yet." : "Loading…"}</p>
+          <p className="muted">
+            {!loaded ? "Loading…" : hasFilters(filters) ? "No cars match these filters." : "No listings recorded yet."}
+          </p>
         ) : (
           <div className="watchlist-table-scroll">
             <table className="compact-table listings-table">

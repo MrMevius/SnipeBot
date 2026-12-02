@@ -659,6 +659,8 @@ export type MarketplaceListing = {
   also_listed?: AlsoListed[];
   // Details that tell cars apart, e.g. "AWD", "Tow hitch".
   highlights?: string[];
+  // Body colour group ("White", "Grey/silver", ...), when a listing states it.
+  color?: string | null;
 };
 
 export type AlsoListed = {
@@ -763,6 +765,21 @@ export type MarketplaceListingList = {
   distance_from?: string | null;
   // Cars matching the request before paging.
   total?: number;
+  // What the search's cars offer to filter on, before filtering.
+  facets?: ListingFacets;
+};
+
+export type ListingFacets = { colors: string[]; drives: string[]; tow_hitch: number };
+
+// Filters on what listings state; a bound leaves out cars that do not state the value.
+export type ListingFilters = {
+  color?: string;
+  drive?: "AWD" | "RWD";
+  towHitch?: boolean;
+  yearMin?: number;
+  yearMax?: number;
+  mileageMax?: number;
+  maxDistanceKm?: number;
 };
 
 export type ListingSortColumn = "title" | "price" | "year" | "mileage" | "distance" | "first_seen";
@@ -774,6 +791,7 @@ export type ListingQuery = {
   // Omitted: all cars at once.
   pageSize?: number | null;
   includeGone?: boolean;
+  filters?: ListingFilters;
 };
 
 export async function fetchMarketplaceListings(
@@ -790,6 +808,14 @@ export async function fetchMarketplaceListings(
     params.set("page", String(query.page ?? 1));
     params.set("page_size", String(query.pageSize));
   }
+  const filters = query.filters ?? {};
+  if (filters.color) params.set("color", filters.color);
+  if (filters.drive) params.set("drive", filters.drive);
+  if (filters.towHitch) params.set("tow_hitch", "true");
+  if (filters.yearMin !== undefined) params.set("year_min", String(filters.yearMin));
+  if (filters.yearMax !== undefined) params.set("year_max", String(filters.yearMax));
+  if (filters.mileageMax !== undefined) params.set("mileage_max", String(filters.mileageMax));
+  if (filters.maxDistanceKm !== undefined) params.set("max_distance_km", String(filters.maxDistanceKm));
   const suffix = params.toString() ? `?${params.toString()}` : "";
   const response = await apiFetch(`${API_BASE_URL}/searches/${searchId}/listings${suffix}`);
   return parseResponse<MarketplaceListingList>(response);

@@ -446,4 +446,50 @@ describe("Marktplaats searches", () => {
     expect(requested[0]).toContain("sort=mileage&direction=asc&page=1");
     window.localStorage.removeItem("snipebot.listingsSort");
   });
+
+  it("filters the listings on the server and remembers the filters per search", async () => {
+    const requested: string[] = [];
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/searches/7/listings")) {
+        requested.push(url.slice(url.indexOf("?")));
+        return jsonResponse({
+          search_id: 7,
+          total: 0,
+          items: [],
+          facets: { colors: ["White", "Grey/silver"], drives: ["AWD", "RWD"], tow_hitch: 3 },
+        });
+      }
+      if (url.endsWith("/searches/7")) {
+        return jsonResponse(savedSearch);
+      }
+      return backgroundResponse(url);
+    });
+
+    window.history.pushState({}, "", "/searches/7");
+    render(<App />);
+
+    await screen.findByText("Tow hitch (3)");
+    expect(screen.getByRole("option", { name: "Grey/silver" })).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Colour"), { target: { value: "White" } });
+    fireEvent.change(screen.getByLabelText("Drive"), { target: { value: "AWD" } });
+    fireEvent.click(screen.getByLabelText("Tow hitch (3)"));
+    await waitFor(() => expect(requested[requested.length - 1]).toContain("color=White&drive=AWD&tow_hitch=true"));
+    fireEvent.change(screen.getByLabelText("Max mileage (km)"), { target: { value: "50.000" } });
+    fireEvent.change(screen.getByLabelText("Max distance (km)"), { target: { value: "100" } });
+    await waitFor(() => expect(requested[requested.length - 1]).toContain("mileage_max=50000&max_distance_km=100"));
+    expect(await screen.findByText("No cars match these filters.")).toBeTruthy();
+    expect(JSON.parse(window.localStorage.getItem("snipebot.listingFilters.7") ?? "{}")).toMatchObject({
+      color: "White",
+      drive: "AWD",
+      towHitch: true,
+      mileageMax: 50000,
+      maxDistanceKm: 100,
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    await waitFor(() => expect(requested[requested.length - 1]).not.toContain("color="));
+    expect(requested[requested.length - 1]).not.toContain("mileage_max");
+    window.localStorage.removeItem("snipebot.listingFilters.7");
+  });
 });

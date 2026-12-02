@@ -503,6 +503,61 @@ def test_api_listings_page_sort_and_day_counts() -> None:
         app.dependency_overrides.clear()
 
 
+def test_api_listings_filters_and_facets() -> None:
+    _reset_tables()
+    fetcher = FakeFetcher()
+    search_id = _create(fetcher)
+    _run(
+        fetcher,
+        CollectingNotifier(),
+        search_payload(
+            [
+                listing(100, title="Golf 4x4 met trekhaak", mileage=40000, distance_meters=20000),
+                listing(200, title="Golf RWD", mileage=90000, distance_meters=150000),
+                listing(300, title="Golf", mileage=60000, distance_meters=5000),
+            ]
+        ),
+    )
+    with get_session_factory()() as session:
+        for row in session.scalars(select(MarketplaceListing)):
+            attributes = json.loads(row.attributes_json)
+            if row.item_id != "m300":
+                attributes["color"] = {"m100": "Zilver of Grijs", "m200": "Wit"}[row.item_id]
+            if row.item_id == "m200":
+                attributes["constructionYear"] = "2019"
+            row.attributes_json = json.dumps(attributes)
+        session.commit()
+    client = _api_client(fetcher)
+
+    def ids(**params: object) -> list[str]:
+        payload = client.get(f"/searches/{search_id}/listings", params={"sort": "title", **params}).json()
+        return [item["item_id"] for item in payload["items"]]
+
+    try:
+        everything = client.get(f"/searches/{search_id}/listings").json()
+        assert everything["facets"] == {"colors": ["Grey/silver", "White"], "drives": ["AWD", "RWD"], "tow_hitch": 1}
+        assert {item["item_id"]: item["color"] for item in everything["items"]} == {
+            "m100": "Grey/silver",
+            "m200": "White",
+            "m300": None,
+        }
+        assert ids(color="White") == ["m200"]
+        assert ids(drive="AWD") == ["m100"]
+        assert ids(tow_hitch="true") == ["m100"]
+        assert ids(year_min=2020) == ["m300", "m100"]
+        assert ids(year_max=2020) == ["m200"]
+        assert ids(mileage_max=60000) == ["m300", "m100"]
+        assert ids(max_distance_km=20) == ["m300", "m100"]
+        filtered = client.get(
+            f"/searches/{search_id}/listings", params={"max_distance_km": 20, "page_size": 1}
+        ).json()
+        assert (filtered["total"], len(filtered["items"])) == (2, 1)
+        # Facets describe the search, not the filtered list.
+        assert filtered["facets"]["colors"] == ["Grey/silver", "White"]
+    finally:
+        app.dependency_overrides.clear()
+
+
 def test_api_patch_filters_rebaselines_and_delete() -> None:
     _reset_tables()
     fetcher = FakeFetcher()
