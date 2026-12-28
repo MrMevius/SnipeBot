@@ -13,6 +13,7 @@ import {
   SellerType,
   TaxonomyOption,
   UnknownPolicy,
+  archiveMarketplaceListing,
   createMarketplaceSearch,
   deleteMarketplaceSearch,
   fetchMarketplaceListings,
@@ -1195,6 +1196,7 @@ function SearchDetail({
   const [page, setPage] = useState(1);
   const [filters, setFilters] = useState<ListingFilters>(() => storedFilters(searchId));
   const [facets, setFacets] = useState<ListingFacets | null>(null);
+  const [archiving, setArchiving] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
 
   const loadSearch = useCallback(async () => {
@@ -1292,6 +1294,27 @@ function SearchDetail({
     },
     [searchId],
   );
+
+  async function handleArchive(listing: MarketplaceListing) {
+    setArchiving(listing.id);
+    setError(null);
+    setFeedback(null);
+    try {
+      await archiveMarketplaceListing(searchId, listing.id);
+      setFeedback("Listing moved to the archive.");
+      const refreshSearch = fetchMarketplaceSearch(searchId).then(setSearch);
+      if (page > 1 && listings.length === 1) {
+        setPage(page - 1);
+        await refreshSearch;
+      } else {
+        await Promise.all([loadListings(), refreshSearch]);
+      }
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setArchiving(null);
+    }
+  }
 
   function changeSort(sort: SortState<ListingSortColumn>) {
     saveSort(SORT_KEY, sort);
@@ -1516,6 +1539,7 @@ function SearchDetail({
                   {multiPlatform && <th>Platform</th>}
                   {sortHeader("distance", distanceFrom ? `Location · km from ${distanceFrom}` : "Location")}
                   {sortHeader("first_seen", "First seen", "num")}
+                  <th scope="col">Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -1637,6 +1661,17 @@ function SearchDetail({
                     </td>
                     <td className="num muted" data-label="First seen">
                       {formatShortDate(listing.first_seen_at)}
+                    </td>
+                    <td>
+                      <button
+                        type="button"
+                        className="secondary"
+                        aria-label={`Archive ${listing.title}`}
+                        disabled={archiving !== null}
+                        onClick={() => void handleArchive(listing)}
+                      >
+                        {archiving === listing.id ? "Archiving…" : "Archive"}
+                      </button>
                     </td>
                   </tr>
                 ))}

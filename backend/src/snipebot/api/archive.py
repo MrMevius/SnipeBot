@@ -1,10 +1,11 @@
 import json
+import urllib.request
 from datetime import datetime
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 from sqlalchemy.orm import Session
 
 from snipebot.api.deps import (
@@ -148,6 +149,7 @@ class ArchiveItemDetail(ArchiveItemSummary):
     duplicates: list[ArchiveDuplicate]
     category: list[str]
     description_html: str | None
+    translation_available: bool
     attribute_groups: list[dict[str, Any]]
     seller: dict[str, Any]
     stats: dict[str, Any]
@@ -236,6 +238,7 @@ def _detail_response(
         ],
         category=json.loads(item.category_json or "[]"),
         description_html=item.description_html,
+        translation_available=bool(get_settings().deepl_api_key and (item.description_text or "").strip()),
         attribute_groups=json.loads(item.attribute_groups_json or "[]"),
         seller=json.loads(item.seller_json or "{}"),
         stats=json.loads(item.stats_json or "{}"),
@@ -267,7 +270,7 @@ def _detail_response(
 def get_archive(
     q: str | None = Query(default=None, max_length=200),
     search_id: int | None = None,
-    status: Literal["gone", "online", "all"] = "gone",
+    status: Literal["archived", "gone", "online", "all"] = "archived",
     marketplace: str | None = Query(default=None, max_length=32),
     sort: Literal["gone", "first_seen", "price", "title", "year", "mileage"] = "gone",
     direction: Literal["asc", "desc"] = "desc",
@@ -276,7 +279,7 @@ def get_archive(
     identity: RequestIdentity = Depends(get_request_identity),
     db_session: Session = Depends(get_db_session),
 ) -> ArchiveListResponse:
-    """Cars in the archive, by default those gone from every platform."""
+    """Cars in the archive, by default gone or manually archived."""
     cars = list_archive_cars(
         db_session,
         owner_id=identity.owner_id,
@@ -372,6 +375,65 @@ def get_archive_detail(
     return _detail_response(
         db_session, identity, _get_owned_item(db_session, identity, archive_id)
     )
+
+
+class DescriptionTranslation(BaseModel):
+    text: str
+
+
+class DeepLResponse(BaseModel):
+    translations: list[DescriptionTranslation]
+
+
+@router.post("/{archive_id}/translate/{language}", response_model=DescriptionTranslation)
+def translate_description(
+    archive_id: int,
+    language: Literal["nl", "en"],
+    request: Request,
+    identity: RequestIdentity = Depends(get_request_identity),
+    db_session: Session = Depends(get_db_session),
+) -> DescriptionTranslation:
+    enforce_write_rate_limit(request, identity)
+    item = _get_owned_item(db_session, identity, archive_id)
+    description = (item.description_text or "").strip()
+    if not description:
+        raise HTTPException(status_code=404, detail="No description archived.")
+    api_key = get_settings().deepl_api_key
+    if not api_key:
+        raise HTTPException(status_code=503, detail="Description translation is unavailable.")
+
+    payload = json.dumps(
+        {
+            "text": [description],
+            "target_lang": "NL" if language == "nl" else "EN-GB",
+            "preserve_formatting": True,
+        },
+        ensure_ascii=False,
+    ).encode("utf-8")
+    if len(payload) > 128 * 1024:
+        raise HTTPException(status_code=413, detail="The description is too long to translate.")
+
+    host = "api-free.deepl.com" if api_key.endswith(":fx") else "api.deepl.com"
+    upstream = urllib.request.Request(
+        f"https://{host}/v2/translate",
+        data=payload,
+        headers={
+            "Authorization": f"DeepL-Auth-Key {api_key}",
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+    try:
+        # The description is now independent of the database session. Release
+        # its connection before waiting for the external service.
+        db_session.close()
+        with urllib.request.urlopen(upstream, timeout=10) as response:
+            translations = DeepLResponse.model_validate_json(response.read()).translations
+        if translations and translations[0].text.strip():
+            return translations[0]
+    except (OSError, ValidationError):
+        pass
+    raise HTTPException(status_code=502, detail="Translation failed. Please try again.")
 
 
 @router.post("/{archive_id}/refresh", response_model=ArchiveItemDetail)

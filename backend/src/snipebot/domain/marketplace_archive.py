@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import Any
 
 from sqlalchemy import func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from snipebot.adapters.marketplaces import kleinanzeigen_listing, scout24_listing, viabovag_listing
@@ -230,6 +231,56 @@ def mark_listings_missing(
             item.next_fetch_at = now
 
 
+def _item_from_recorded_listing(
+    owner_id: str, listing: MarketplaceListing, now: datetime
+) -> MarketplaceItem:
+    item = _new_item(
+        owner_id, listing.marketplace, listing.item_id, listing.url, listing.title, now
+    )
+    item.first_seen_at = listing.first_seen_at
+    item.last_seen_at = listing.last_seen_at
+    item.price = listing.current_price
+    item.price_type = listing.price_type
+    item.thumbnail_url = listing.image_url
+    item.city = listing.city
+    item.summary_attributes_json = listing.attributes_json or "{}"
+    for point in listing.prices:
+        item.prices.append(
+            MarketplaceItemPrice(price=point.price, observed_at=point.observed_at)
+        )
+    return item
+
+
+def manually_archive_car(
+    db_session: Session, *, owner_id: str, car: list[MarketplaceListing]
+) -> bool:
+    now = datetime.now(UTC)
+    for attempt in range(2):
+        for row in sorted(car, key=lambda row: (row.marketplace, row.item_id)):
+            item = db_session.scalar(
+                select(MarketplaceItem).where(
+                    MarketplaceItem.marketplace == row.marketplace,
+                    MarketplaceItem.item_id == row.item_id,
+                )
+            )
+            if item is None:
+                item = _item_from_recorded_listing(owner_id, row, now)
+                db_session.add(item)
+            elif item.owner_id != owner_id:
+                db_session.rollback()
+                return False
+            item.manually_archived_at = item.manually_archived_at or now
+        try:
+            db_session.commit()
+            return True
+        except IntegrityError:
+            # A worker or another request may have just created the same item.
+            db_session.rollback()
+            if attempt:
+                raise
+    return False
+
+
 def backfill_items(db_session: Session) -> int:
     """Create archive items for recorded search listings that have none yet."""
     _backfill_license_plates(db_session)
@@ -253,20 +304,7 @@ def backfill_items(db_session: Session) -> int:
         key = (listing.marketplace, listing.item_id)
         if key in created:
             continue
-        item = _new_item(
-            owner_id, listing.marketplace, listing.item_id, listing.url, listing.title, now
-        )
-        item.first_seen_at = listing.first_seen_at
-        item.last_seen_at = listing.last_seen_at
-        item.price = listing.current_price
-        item.price_type = listing.price_type
-        item.thumbnail_url = listing.image_url
-        item.city = listing.city
-        item.summary_attributes_json = listing.attributes_json or "{}"
-        for point in listing.prices:
-            item.prices.append(
-                MarketplaceItemPrice(price=point.price, observed_at=point.observed_at)
-            )
+        item = _item_from_recorded_listing(owner_id, listing, now)
         db_session.add(item)
         created[key] = item
     if created:
@@ -646,18 +684,23 @@ def list_archive_cars(
     owner_id: str,
     q: str | None = None,
     search_id: int | None = None,
-    status: str = "gone",
+    status: str = "archived",
     marketplace: str | None = None,
     sort: str = "gone",
     direction: str = "desc",
 ) -> list[list[MarketplaceItem]]:
-    """Cars in the archive; by default only cars gone from every platform.
+    """Cars gone from every platform or manually archived by default.
 
     A filter matches a car when one of its listings matches. Cars without a
     value for the sort column stay at the bottom in both directions.
     """
     cars = archive_cars(db_session, owner_id=owner_id)
-    if status == "gone":
+    if status == "archived":
+        cars = [
+            car for car in cars
+            if car_gone_at(car) is not None or any(item.manually_archived_at for item in car)
+        ]
+    elif status == "gone":
         cars = [car for car in cars if car_gone_at(car) is not None]
     elif status == "online":
         cars = [car for car in cars if car_gone_at(car) is None]

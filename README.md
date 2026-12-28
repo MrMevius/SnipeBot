@@ -57,6 +57,8 @@ Every listing a saved search records is also archived locally, so it stays avail
 - The same car on several platforms is recognized by its license plate (AutoTrack always shows it, Marktplaats sometimes in the car attributes); its archive page then links to the other listings ("also listed").
 - The archive is kept when a search is deleted; delete single listings from their archive page. Photos are stored under `SNIPEBOT_MARKETPLACE_ARCHIVE_DIR` (default `/data/archive`, inside the SQLite volume) and served through the API. There is no size limit: plan roughly 5–8 MB per car listing (about 25 photos).
 
+Foreign listings with an archived description can be translated to English or Dutch from the listing page. Set `SNIPEBOT_DEEPL_API_KEY` in the API environment to enable the language buttons. SnipeBot sends the archived description to DeepL when a translation is requested.
+
 ## Prerequisites
 
 - Docker Engine with Compose plugin (`docker compose`)

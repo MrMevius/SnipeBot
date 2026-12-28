@@ -36,6 +36,7 @@ class Settings(BaseSettings):
     marketplace_archive_delay_seconds: float = 3.0
     marketplace_archive_tick_budget_seconds: int = 45
     marketplace_archive_refresh_days: int = 7
+    deepl_api_key: str = ""
     # Home location for distances to listings (e.g. "Daarle", "7683", 52.43, 6.54).
     home_name: str | None = None
     home_postcode: str | None = None
@@ -115,6 +116,7 @@ def get_settings() -> Settings:
         marketplace_archive_refresh_days=int(
             _get_env("SNIPEBOT_MARKETPLACE_ARCHIVE_REFRESH_DAYS", "7")
         ),
+        deepl_api_key=_get_env("SNIPEBOT_DEEPL_API_KEY", "").strip(),
         home_name=_get_env("SNIPEBOT_HOME_NAME", "") or None,
         home_postcode=_get_env("SNIPEBOT_HOME_POSTCODE", "") or None,
         home_country=_get_env("SNIPEBOT_HOME_COUNTRY", "NL"),

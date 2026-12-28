@@ -174,6 +174,40 @@ describe("Archive", () => {
     window.localStorage.removeItem("snipebot.archiveSort");
   });
 
+  it("translates a foreign listing on demand and can restore its original description", async () => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/archive/3")) {
+        return jsonResponse({
+          ...detail,
+          marketplace: "kleinanzeigen",
+          description_html: "<strong>Gepflegtes Auto</strong>",
+          translation_available: true,
+        });
+      }
+      if (url.endsWith("/archive/3/translate/en")) {
+        return jsonResponse({ text: "Well-maintained car" });
+      }
+      if (url.endsWith("/archive/3/translate/nl")) {
+        return jsonResponse({ text: "Goed onderhouden auto" });
+      }
+      return backgroundResponse(url);
+    });
+
+    window.history.pushState({}, "", "/searches/7/listings/3");
+    render(<App />);
+
+    expect((await screen.findByText("Gepflegtes Auto")).tagName).toBe("STRONG");
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/translate/"))).toBe(false);
+
+    fireEvent.click(screen.getByRole("button", { name: "English" }));
+    expect((await screen.findByText("Well-maintained car")).getAttribute("lang")).toBe("en");
+    fireEvent.click(screen.getByRole("button", { name: "Nederlands" }));
+    expect((await screen.findByText("Goed onderhouden auto")).getAttribute("lang")).toBe("nl");
+    fireEvent.click(screen.getByRole("button", { name: "Original" }));
+    expect(screen.getByText("Gepflegtes Auto").tagName).toBe("STRONG");
+  });
+
   it("shows an archived listing with photos, description and versions", async () => {
     fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
       const url = String(input);
