@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from decimal import Decimal
@@ -80,7 +81,11 @@ TWEEDEHANDS = MarktplaatsSite(
     post_filter_keys=("range", "battery"),
 )
 USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) SnipeBot/0.1"
-PAGE_LIMIT = 100
+# The search API returns at most 30 listings per request. With a higher limit
+# it ignores the offset and repeats the first 30, so pages are 30 long.
+PAGE_LIMIT = 30
+MAX_PAGES = 20
+PAGE_DELAY_SECONDS = 1.0
 SELLER_TYPES = ("all", "private", "business")
 CARS_CATEGORY_ID = 91
 # "Type advertentie: Te koop", selected by default on the Marktplaats site.
@@ -166,7 +171,7 @@ class SearchQuery:
             distance_meters=payload.get("distance_meters"),
         )
 
-    def api_params(self, *, limit: int = PAGE_LIMIT) -> list[tuple[str, str]]:
+    def api_params(self, *, limit: int = PAGE_LIMIT, offset: int = 0) -> list[tuple[str, str]]:
         params: list[tuple[str, str]] = []
         if self.query:
             params.append(("query", self.query))
@@ -186,7 +191,7 @@ class SearchQuery:
         params.extend(
             [
                 ("limit", str(limit)),
-                ("offset", "0"),
+                ("offset", str(offset)),
                 ("sortBy", "SORT_INDEX"),
                 ("sortOrder", "DECREASING"),
                 ("viewOptions", "list-view"),
@@ -355,7 +360,7 @@ def parse_search_response(
         total_count=total_count,
         listings=listings,
         facets=facets if isinstance(facets, list) else [],
-        complete=total_count <= len(listings),
+        complete=total_count <= len(listings_raw),
     )
 
 
@@ -470,10 +475,14 @@ class MarktplaatsClient:
         fetch: Fetcher | None = None,
         site: MarktplaatsSite = MARKTPLAATS,
         home: HomeLocation | None = None,
+        sleep: Callable[[float], None] = time.sleep,
+        page_delay: float = PAGE_DELAY_SECONDS,
     ) -> None:
         self.site = site
         self.home = home
         self._fetch = fetch or (lambda url, accept: _http_fetch(url, accept, site.label))
+        self._sleep = sleep
+        self._page_delay = page_delay
 
     def resolve(self, url: str) -> ResolvedSearch:
         page_url, fragment = validate_search_url(url)
@@ -482,16 +491,61 @@ class MarktplaatsClient:
         warnings = apply_fragment(query, fragment)
         return ResolvedSearch(query=query, category_names=names, warnings=warnings)
 
-    def search(self, query: SearchQuery, *, limit: int = PAGE_LIMIT) -> SearchPage:
-        url = f"{self.site.search_api_url}?{urlencode(query.api_params(limit=limit))}"
-        body = self._fetch(url, "application/json")
+    def search(
+        self, query: SearchQuery, *, limit: int = PAGE_LIMIT, max_pages: int = MAX_PAGES
+    ) -> SearchPage:
+        """Search, following further pages until the reported total is reached.
+
+        The page is only ``complete`` when every result was received, so that
+        callers may treat listings missing from it as gone.
+        """
+        first = self._search_page(query, limit=limit, offset=0)
+        total = first.page.total_count
+        seen = set(first.item_ids)
+        listings = {listing.item_id: listing for listing in first.page.listings}
+        pages = 1
+        while len(seen) < total and pages < max_pages:
+            self._sleep(self._page_delay)
+            more = self._search_page(query, limit=limit, offset=len(seen))
+            pages += 1
+            new_ids = set(more.item_ids) - seen
+            if not new_ids:
+                # An empty or repeated page: the rest cannot be reached.
+                break
+            seen |= new_ids
+            for listing in more.page.listings:
+                # Pages can overlap when listings are added while paging.
+                listings.setdefault(listing.item_id, listing)
+        return SearchPage(
+            total_count=total,
+            listings=list(listings.values()),
+            facets=first.page.facets,
+            complete=len(seen) >= total,
+        )
+
+    def _search_page(self, query: SearchQuery, *, limit: int, offset: int) -> _ApiPage:
+        params = query.api_params(limit=limit, offset=offset)
+        body = self._fetch(f"{self.site.search_api_url}?{urlencode(params)}", "application/json")
         try:
             payload = json.loads(body)
         except json.JSONDecodeError as exc:
             raise MarktplaatsError("parse_error", "Search response is not valid JSON") from exc
         if not isinstance(payload, dict):
             raise MarktplaatsError("parse_error", "Unexpected search response")
-        return parse_search_response(payload, self.site, self.home)
+        page = parse_search_response(payload, self.site, self.home)
+        item_ids = [
+            str(raw.get("itemId")) if isinstance(raw, dict) and raw.get("itemId") else f"#{offset + n}"
+            for n, raw in enumerate(payload["listings"])
+        ]
+        return _ApiPage(page=page, item_ids=item_ids)
+
+
+@dataclass(slots=True)
+class _ApiPage:
+    page: SearchPage
+    # Ids of all listings in the response, including those SnipeBot could not
+    # parse (those without an id are counted by position).
+    item_ids: list[str]
 
 
 class MarktplaatsAdapter:
@@ -553,10 +607,14 @@ class MarktplaatsAdapter:
         return PlatformQuery(query=query.to_dict(), post_filters=post_filters)
 
     def search(self, query: dict[str, Any], *, limit: int | None = None) -> SearchPage:
-        return self.client.search(SearchQuery.from_dict(query), limit=limit or PAGE_LIMIT)
+        return self.client.search(
+            SearchQuery.from_dict(query),
+            limit=limit or PAGE_LIMIT,
+            max_pages=1 if limit else MAX_PAGES,
+        )
 
     def _load_makes(self) -> list[TaxonomyOption]:
-        page = self.client.search(SearchQuery(l1_category_id=CARS_CATEGORY_ID), limit=1)
+        page = self.client.search(SearchQuery(l1_category_id=CARS_CATEGORY_ID), limit=1, max_pages=1)
         facet = _find_facet(page.facets, "RelevantCategories") or {}
         makes = [
             TaxonomyOption(id=str(item["id"]), label=str(item["label"]))
@@ -570,7 +628,7 @@ class MarktplaatsAdapter:
     def _make_facets(self, make_id: str) -> list[dict[str, Any]]:
         def load() -> list[dict[str, Any]]:
             query = SearchQuery(l1_category_id=CARS_CATEGORY_ID, l2_category_ids=[int(make_id)])
-            return self.client.search(query, limit=1).facets
+            return self.client.search(query, limit=1, max_pages=1).facets
 
         return self._cache.get(f"facets:{make_id}", load)
 

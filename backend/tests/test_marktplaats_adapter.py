@@ -183,7 +183,7 @@ def test_describe_query_uses_facet_labels() -> None:
 def test_client_resolves_url_and_searches() -> None:
     fetcher = FakeFetcher()
     fetcher.payloads.append(search_payload([listing(2), listing(1)], total=86))
-    client = MarktplaatsClient(fetch=fetcher)
+    client = MarktplaatsClient(fetch=fetcher, sleep=lambda _: None)
 
     resolved = client.resolve(SEARCH_URL)
     page = client.search(resolved.query)
@@ -194,6 +194,73 @@ def test_client_resolves_url_and_searches() -> None:
     assert resolved.warnings == []
     assert page.total_count == 86
     assert [item.item_id for item in page.listings] == ["m2", "m1"]
+
+
+def test_client_follows_pages_until_the_total_is_received() -> None:
+    # The API returns at most 30 listings per request, whatever the limit.
+    fetcher = FakeFetcher()
+    fetcher.payloads.append(search_payload([listing(n) for n in range(100, 130)], total=33))
+    fetcher.payloads.append(search_payload([listing(n) for n in range(130, 133)], total=33))
+    delays: list[float] = []
+    client = MarktplaatsClient(fetch=fetcher, sleep=delays.append, page_delay=1.5)
+
+    page = client.search(SearchQuery(l1_category_id=91))
+
+    assert "offset=0" in fetcher.requests[0]
+    assert "offset=30" in fetcher.requests[1]
+    assert len(fetcher.requests) == 2
+    assert delays == [1.5]
+    assert page.total_count == 33
+    assert len(page.listings) == 33
+    assert page.complete is True
+
+
+def test_client_is_incomplete_when_pages_run_out() -> None:
+    fetcher = FakeFetcher()
+    fetcher.payloads.append(search_payload([listing(n) for n in range(100, 130)], total=90))
+    fetcher.payloads.append(search_payload([listing(n) for n in range(130, 160)], total=90))
+    client = MarktplaatsClient(fetch=fetcher, sleep=lambda _: None)
+
+    capped = client.search(SearchQuery(l1_category_id=91), max_pages=2)
+
+    assert len(fetcher.requests) == 2
+    assert len(capped.listings) == 60
+    assert capped.complete is False
+
+    # An empty page before the total is reached ends the search, also incomplete.
+    fetcher.payloads.append(search_payload([listing(n) for n in range(100, 130)], total=90))
+    stopped = client.search(SearchQuery(l1_category_id=91))
+    assert len(stopped.listings) == 30
+    assert stopped.complete is False
+
+
+def test_client_stops_when_a_page_repeats_earlier_results() -> None:
+    # Marktplaats ignores the offset when the limit is too high and repeats page 1.
+    fetcher = FakeFetcher()
+    first = [listing(n) for n in range(100, 130)]
+    fetcher.payloads.append(search_payload(first, total=39))
+    fetcher.payloads.append(search_payload(first, total=39))
+    fetcher.payloads.append(search_payload([listing(n) for n in range(130, 139)], total=39))
+    client = MarktplaatsClient(fetch=fetcher, sleep=lambda _: None)
+
+    page = client.search(SearchQuery(l1_category_id=91))
+
+    assert "limit=30" in fetcher.requests[0]
+    assert len(fetcher.requests) == 2
+    assert len(page.listings) == 30
+    assert page.complete is False
+
+
+def test_unparseable_listings_count_towards_completeness() -> None:
+    fetcher = FakeFetcher()
+    fetcher.payloads.append(search_payload([listing(100), {"itemId": None}], total=2))
+    client = MarktplaatsClient(fetch=fetcher, sleep=lambda _: None)
+
+    page = client.search(SearchQuery(l1_category_id=91))
+
+    assert len(fetcher.requests) == 1
+    assert [item.item_id for item in page.listings] == ["m100"]
+    assert page.complete is True
 
 
 def test_client_rejects_invalid_json() -> None:

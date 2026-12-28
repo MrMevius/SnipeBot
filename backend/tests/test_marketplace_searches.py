@@ -75,7 +75,7 @@ def _enable_alerts() -> None:
 
 
 def _adapters(fetcher: FakeFetcher) -> dict:
-    return {"marktplaats": MarktplaatsAdapter(MarktplaatsClient(fetch=fetcher))}
+    return {"marktplaats": MarktplaatsAdapter(MarktplaatsClient(fetch=fetcher, sleep=lambda _: None))}
 
 
 def _create(fetcher: FakeFetcher, **kwargs) -> int:
@@ -325,6 +325,26 @@ def test_listings_missing_from_complete_results_are_marked_gone() -> None:
     rows = {row.item_id: row for row in _listings()}
     assert rows["m100"].gone_at is not None
     assert rows["m200"].gone_at is None
+
+
+def test_listings_beyond_the_first_api_page_are_marked_gone() -> None:
+    # More results than one API response holds: gone is only known after paging.
+    _reset_tables()
+    fetcher = FakeFetcher()
+    notifier = CollectingNotifier()
+    _create(fetcher)
+    first = [listing(n) for n in range(100, 130)]
+
+    fetcher.payloads.append(search_payload(first, total=32))
+    _run(fetcher, notifier, search_payload([listing(500), listing(501)], total=32))
+    fetcher.payloads.append(search_payload(first, total=31))
+    _run(fetcher, notifier, search_payload([listing(501)], total=31))
+
+    rows = {row.item_id: row for row in _listings()}
+    assert len(rows) == 32
+    assert rows["m500"].gone_at is not None
+    assert rows["m501"].gone_at is None
+    assert _source().last_complete is True
 
 
 def test_alert_flood_is_capped_with_summary() -> None:
