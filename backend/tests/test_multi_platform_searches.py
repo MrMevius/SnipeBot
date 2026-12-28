@@ -321,7 +321,7 @@ def test_distances_from_home() -> None:
     fetcher.payloads.append(
         search_payload([listing(1, distance_meters=-1000, coordinates=(51.0543, 3.7174))])
     )
-    client = MarktplaatsClient(fetch=fetcher, site=TWEEDEHANDS, home=daarle)
+    client = MarktplaatsClient(fetch=fetcher, site=TWEEDEHANDS, home=daarle, sleep=lambda _: None)
     [car] = MarktplaatsAdapter(client).search({"l1_category_id": 91}).listings
     assert 240 < car.distance_meters / 1000 < 255
 

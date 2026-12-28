@@ -31,7 +31,7 @@ FILTERS = SearchFilters(make="Volkswagen", model="Golf", year_min=2018)
 
 def _adapter(fetcher: FakeFetcher, site=None) -> MarktplaatsAdapter:
     site = site or TWEEDEHANDS
-    return MarktplaatsAdapter(MarktplaatsClient(fetch=fetcher, site=site))
+    return MarktplaatsAdapter(MarktplaatsClient(fetch=fetcher, site=site, sleep=lambda _: None))
 
 
 def test_2dehands_uses_the_marktplaats_api_on_its_own_site() -> None:
@@ -91,7 +91,7 @@ def test_listing_on_marktplaats_and_2dehands_is_recorded_once() -> None:
             connection.exec_driver_sql(f"DELETE FROM {table}")
     marktplaats, tweedehands = FakeFetcher(), FakeFetcher()
     adapters = {
-        "marktplaats": MarktplaatsAdapter(MarktplaatsClient(fetch=marktplaats)),
+        "marktplaats": MarktplaatsAdapter(MarktplaatsClient(fetch=marktplaats, sleep=lambda _: None)),
         "2dehands": _adapter(tweedehands),
     }
     with get_session_factory()() as session:

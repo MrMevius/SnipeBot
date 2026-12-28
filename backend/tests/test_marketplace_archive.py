@@ -180,7 +180,7 @@ def test_content_hash_ignores_statistics() -> None:
 
 
 def _adapters(fetcher: FakeFetcher) -> dict:
-    return {"marktplaats": MarktplaatsAdapter(MarktplaatsClient(fetch=fetcher))}
+    return {"marktplaats": MarktplaatsAdapter(MarktplaatsClient(fetch=fetcher, sleep=lambda _: None))}
 
 
 def _create_search(fetcher: FakeFetcher) -> int:
