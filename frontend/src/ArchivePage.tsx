@@ -26,6 +26,8 @@ import {
   fetchArchiveItem,
   fetchMarketplaceSearches,
   refreshArchiveItem,
+  translateArchiveDescription,
+  TranslationLanguage,
   platformLabel,
 } from "./api/client";
 
@@ -180,7 +182,7 @@ function ArchiveList({ onNavigate }: { onNavigate: (href: string) => void }) {
               <h1>Archive</h1>
             </div>
             <p className="search-detail-summary">
-              <span>Cars gone from every platform, with their saved pages and photos</span>
+              <span>Manually archived cars and cars gone from every platform</span>
               {page && (
                 <span data-testid="archive-usage">
                   {page.usage.images} photos · {formatBytes(page.usage.bytes)}
@@ -585,6 +587,68 @@ function VersionList({ item }: { item: ArchiveItemDetail }) {
   );
 }
 
+function ListingDescription({ item }: { item: ArchiveItemDetail }) {
+  const [language, setLanguage] = useState<TranslationLanguage | null>(null);
+  const [translations, setTranslations] = useState<Partial<Record<TranslationLanguage, string>>>({});
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const country = listingCountry(item);
+  const canTranslate = item.translation_available && country !== "NL";
+  const translatedText = language && translations[language];
+
+  async function showTranslation(target: TranslationLanguage) {
+    setError(null);
+    if (translations[target]) {
+      setLanguage(target);
+      return;
+    }
+    setPending(true);
+    try {
+      const { text } = await translateArchiveDescription(item.id, target);
+      setTranslations((current) => ({ ...current, [target]: text }));
+      setLanguage(target);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <>
+      {canTranslate && (
+        <div className="archive-actions archive-translation-actions" role="group" aria-label="Description language">
+          <button type="button" className="secondary" disabled={pending} aria-pressed={language === null}
+            onClick={() => { setLanguage(null); setError(null); }}>
+            Original
+          </button>
+          <button type="button" className="secondary" disabled={pending} aria-pressed={language === "en"}
+            onClick={() => void showTranslation("en")}>
+            English
+          </button>
+          <button type="button" className="secondary" disabled={pending} aria-pressed={language === "nl"}
+            onClick={() => void showTranslation("nl")}>
+            Nederlands
+          </button>
+        </div>
+      )}
+      {pending && <p className="muted" role="status">Translating…</p>}
+      {error && <p className="error" role="alert">{error}</p>}
+      {translatedText && language && canTranslate ? (
+        <div className="archive-description" lang={language}>{translatedText}</div>
+      ) : item.description_html ? (
+        <div
+          className="archive-description"
+          // Sanitized server-side to a small allowlist of formatting tags.
+          dangerouslySetInnerHTML={{ __html: item.description_html }}
+        />
+      ) : (
+        <p className="muted">No description archived.</p>
+      )}
+    </>
+  );
+}
+
 // One saved listing page. Opened from a car search (searchId set) it belongs to
 // that search: back link, links and actions stay there, not in the archive.
 function ArchiveDetail({
@@ -739,15 +803,7 @@ function ArchiveDetail({
       <div className="archive-columns">
         <section className="panel">
           <h2>Description</h2>
-          {item.description_html ? (
-            <div
-              className="archive-description"
-              // Sanitized server-side to a small allowlist of formatting tags.
-              dangerouslySetInnerHTML={{ __html: item.description_html }}
-            />
-          ) : (
-            <p className="muted">No description archived.</p>
-          )}
+          <ListingDescription key={item.description_html} item={item} />
           {item.highlights.length > 0 && (
             <ul className="archive-highlights">
               {item.highlights.map((highlight) => (

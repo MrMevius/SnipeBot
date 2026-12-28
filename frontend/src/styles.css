@@ -1154,6 +1154,14 @@ button.archive-thumb.active {
   gap: 16px;
 }
 
+.archive-translation-actions {
+  margin-bottom: 12px;
+}
+
+.archive-translation-actions button[aria-pressed="true"] {
+  font-weight: 700;
+}
+
 .archive-description {
   white-space: pre-line;
   line-height: 1.5;

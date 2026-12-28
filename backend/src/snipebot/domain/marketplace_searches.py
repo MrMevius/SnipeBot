@@ -82,6 +82,7 @@ from snipebot.notifications.factory import build_notifier
 from snipebot.notifications.models import NotificationMessage
 from snipebot.persistence.models import (
     MarketplaceAlertEvent,
+    MarketplaceItem,
     MarketplaceListing,
     MarketplaceListingPrice,
     MarketplaceSearch,
@@ -498,15 +499,28 @@ def search_listing_counts(db_session: Session, search: MarketplaceSearch) -> Lis
 
 
 def list_search_cars(
-    db_session: Session, search: MarketplaceSearch
+    db_session: Session, search: MarketplaceSearch, *, include_archived: bool = False
 ) -> list[list[MarketplaceListing]]:
     """Listings grouped per car (``same_car``); the main listing first.
 
     The main listing is the cheapest one still online; the car counts as new
     and as seen from the moment its first listing was found.
     """
+    archived_keys = set()
+    if not include_archived:
+        archived_keys = {
+            (marketplace, item_id)
+            for marketplace, item_id in db_session.execute(
+                select(MarketplaceItem.marketplace, MarketplaceItem.item_id).where(
+                    MarketplaceItem.owner_id == search.owner_id,
+                    MarketplaceItem.manually_archived_at.is_not(None),
+                )
+            )
+        }
     cars = []
     for group in group_same_cars(list_search_listings(db_session, search)):
+        if any((row.marketplace, row.item_id) in archived_keys for row in group):
+            continue
         group.sort(key=_main_listing_order)
         cars.append(group)
     cars.sort(
@@ -526,15 +540,15 @@ def _main_listing_order(row: MarketplaceListing) -> tuple:
 
 def cheapest_listing(db_session: Session, search: MarketplaceSearch) -> MarketplaceListing | None:
     """Lowest-priced listing that is still online (listings without a price are skipped)."""
-    return db_session.scalar(
-        select(MarketplaceListing)
-        .where(
-            MarketplaceListing.search_id == search.id,
-            MarketplaceListing.gone_at.is_(None),
-            MarketplaceListing.current_price.is_not(None),
-        )
-        .order_by(MarketplaceListing.current_price.asc(), MarketplaceListing.id.asc())
-        .limit(1)
+    return min(
+        (
+            row
+            for car in list_search_cars(db_session, search)
+            for row in car
+            if row.gone_at is None and row.current_price is not None
+        ),
+        key=lambda row: (row.current_price, row.id),
+        default=None,
     )
 
 

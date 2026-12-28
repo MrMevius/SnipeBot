@@ -23,7 +23,12 @@ from snipebot.api.deps import (
 )
 from snipebot.core.metrics import metrics
 from snipebot.domain.listing_highlights import AWD, RWD, TOW_HITCH, body_color, car_highlights
-from snipebot.domain.marketplace_archive import archive_ids_for, item_colors, item_descriptions
+from snipebot.domain.marketplace_archive import (
+    archive_ids_for,
+    item_colors,
+    item_descriptions,
+    manually_archive_car,
+)
 from snipebot.domain.marketplace_searches import (
     MergedOption,
     cheapest_listing,
@@ -693,6 +698,24 @@ def get_listings(
         page_size=page_size,
         facets=facets,
     )
+
+
+@router.post("/{search_id}/listings/{listing_id}/archive", status_code=204)
+def archive_listing(
+    search_id: int,
+    listing_id: int,
+    request: Request,
+    identity: RequestIdentity = Depends(get_request_identity),
+    db_session: Session = Depends(get_db_session),
+) -> Response:
+    enforce_write_rate_limit(request, identity)
+    search = _get_owned_search(db_session, identity, search_id)
+    for car in list_search_cars(db_session, search, include_archived=True):
+        if any(row.id == listing_id for row in car):
+            if manually_archive_car(db_session, owner_id=identity.owner_id, car=car):
+                return Response(status_code=204)
+            raise HTTPException(status_code=409, detail="This car could not be archived.")
+    raise HTTPException(status_code=404, detail="Listing not found.")
 
 
 def _car_response(

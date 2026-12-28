@@ -821,6 +821,15 @@ export async function fetchMarketplaceListings(
   return parseResponse<MarketplaceListingList>(response);
 }
 
+export async function archiveMarketplaceListing(searchId: number, listingId: number): Promise<void> {
+  const response = await apiFetch(`${API_BASE_URL}/searches/${searchId}/listings/${listingId}/archive`, {
+    method: "POST",
+  });
+  if (!response.ok) {
+    await parseResponse<unknown>(response);
+  }
+}
+
 export type ArchiveStatus = "pending" | "archived" | "gone" | "error";
 
 export const PLATFORM_LABELS: Record<string, string> = {
@@ -884,7 +893,7 @@ export type ArchiveQuery = {
   q?: string;
   search_id?: number;
   // Default: cars gone from every platform.
-  status?: "gone" | "online" | "all";
+  status?: "archived" | "gone" | "online" | "all";
   marketplace?: string;
   sort?: "gone" | "first_seen" | "price" | "title" | "year" | "mileage";
   direction?: "asc" | "desc";
@@ -921,6 +930,7 @@ export type ArchiveItemDetail = ArchiveItemSummary & {
   duplicates: ArchiveDuplicate[];
   category: string[];
   description_html: string | null;
+  translation_available: boolean;
   attribute_groups: ArchiveAttributeGroup[];
   seller: Record<string, string | number | boolean>;
   stats: { viewCount?: number; favoritedCount?: number; since?: string };
@@ -953,6 +963,18 @@ export async function fetchArchive(query: ArchiveQuery = {}): Promise<ArchiveLis
 export async function fetchArchiveItem(archiveId: number): Promise<ArchiveItemDetail> {
   const response = await apiFetch(`${API_BASE_URL}/archive/${archiveId}`);
   return parseResponse<ArchiveItemDetail>(response);
+}
+
+export type TranslationLanguage = "en" | "nl";
+
+export async function translateArchiveDescription(
+  archiveId: number,
+  language: TranslationLanguage,
+): Promise<{ text: string }> {
+  const response = await apiFetch(`${API_BASE_URL}/archive/${archiveId}/translate/${language}`, {
+    method: "POST",
+  });
+  return parseResponse<{ text: string }>(response);
 }
 
 export async function refreshArchiveItem(archiveId: number): Promise<ArchiveItemDetail> {

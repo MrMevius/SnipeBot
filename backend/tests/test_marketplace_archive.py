@@ -492,6 +492,32 @@ def test_archive_api(settings, tmp_path) -> None:
         app.dependency_overrides.pop(get_archive_store, None)
 
 
+def test_manually_archived_listing_stays_out_of_active_search_after_check(settings) -> None:
+    fetcher = FakeFetcher()
+    search_id = _create_search(fetcher)
+    client = TestClient(app)
+    listings_url = f"/searches/{search_id}/listings"
+    payload = search_payload([listing(5), listing(4)])
+    _check_search(fetcher, settings.model_copy(update={"marketplace_archive_enabled": False}), payload)
+    initial = client.get(listings_url, params={"include_gone": False}).json()["items"]
+    selected = next(row for row in initial if row["item_id"] == "m5")
+    assert selected["archive_id"] is None
+
+    action_url = f"{listings_url}/{selected['id']}/archive"
+    assert client.post(action_url).status_code == 204
+    assert client.post(action_url).status_code == 204
+    _check_search(fetcher, settings, payload)
+
+    active = client.get(listings_url, params={"include_gone": False}).json()
+    assert active["total"] == 1
+    assert active["items"][0]["item_id"] == "m4"
+    assert client.get(f"/searches/{search_id}").json()["listing_count"] == 1
+    archive = client.get("/archive").json()
+    assert [item["item_id"] for item in archive["items"]] == ["m5"]
+    assert archive["items"][0]["gone_at"] is None
+    assert client.get("/archive", params={"status": "gone"}).json()["total"] == 0
+
+
 def test_archive_detail_is_owner_scoped(settings) -> None:
     fetcher = FakeFetcher()
     _create_search(fetcher)

@@ -173,7 +173,12 @@ def _ensure_legacy_columns() -> None:
         item_rows = connection.execute(
             text("PRAGMA table_info('marketplace_items')")
         ).fetchall()
-        if "license_plate" not in {row[1] for row in item_rows}:
+        item_columns = {row[1] for row in item_rows}
+        if "manually_archived_at" not in item_columns:
+            connection.execute(
+                text("ALTER TABLE marketplace_items ADD COLUMN manually_archived_at DATETIME")
+            )
+        if "license_plate" not in item_columns:
             connection.execute(
                 text("ALTER TABLE marketplace_items ADD COLUMN license_plate VARCHAR(16)")
             )
