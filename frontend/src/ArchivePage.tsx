@@ -24,7 +24,11 @@ import {
   PLATFORM_LABELS,
   fetchArchive,
   fetchArchiveItem,
+  fetchMarketPosition,
   fetchMarketplaceSearches,
+  KeyFacts,
+  MarketCar,
+  MarketPosition,
   refreshArchiveItem,
   translateArchiveDescription,
   TranslationLanguage,
@@ -496,9 +500,189 @@ function Gallery({ item }: { item: ArchiveItemDetail }) {
 }
 
 function sellerTypeLabel(value: unknown): string | null {
-  if (value === "CONSUMER") return "Private";
-  if (value === "TRADER") return "Business";
+  if (value === "CONSUMER" || value === "private") return "Private";
+  if (value === "TRADER" || value === "business") return "Business";
   return typeof value === "string" ? value : null;
+}
+
+const numberFormatter = new Intl.NumberFormat("nl-NL");
+
+function formatKm(value: number): string {
+  return `${numberFormatter.format(value)} km`;
+}
+
+function KeyFactsRow({ facts }: { facts: KeyFacts }) {
+  const items: { key: string; label: ReactNode; title: string; accent?: boolean }[] = [];
+  if (facts.year !== null) items.push({ key: "year", label: String(facts.year), title: "Year" });
+  if (facts.mileage_km !== null) items.push({ key: "mileage", label: formatKm(facts.mileage_km), title: "Mileage" });
+  if (facts.drive) items.push({ key: "drive", label: facts.drive, title: "Drive" });
+  if (facts.power_hp !== null) items.push({ key: "power", label: `${facts.power_hp} hp`, title: "Power" });
+  if (facts.range_km !== null) items.push({ key: "range", label: `${formatKm(facts.range_km)} range`, title: "Stated range" });
+  if (facts.battery_soh !== null) {
+    items.push({
+      key: "soh",
+      label: `SoH ${facts.battery_soh.toLocaleString("nl-NL")}%`,
+      title: "Battery state of health, as the listing states it",
+      accent: true,
+    });
+  }
+  if (facts.owners !== null) {
+    items.push({ key: "owners", label: `${facts.owners} ${facts.owners === 1 ? "owner" : "owners"}`, title: "Previous owners" });
+  }
+  if (facts.tow_hitch) items.push({ key: "tow", label: "Tow hitch", title: "Tow hitch", accent: true });
+  if (facts.color) items.push({ key: "color", label: facts.color, title: "Colour" });
+  const seller = sellerTypeLabel(facts.seller_type);
+  if (seller) items.push({ key: "seller", label: seller, title: "Seller" });
+  if (facts.country || facts.distance_km !== null) {
+    items.push({
+      key: "distance",
+      label: (
+        <>
+          <CountryFlag code={facts.country} />
+          {facts.distance_km !== null ? ` ${formatKm(facts.distance_km)}` : ""}
+        </>
+      ),
+      title: "Country and straight-line distance",
+    });
+  }
+  if (items.length === 0) return null;
+  return (
+    <ul className="key-facts" data-testid="key-facts">
+      {items.map((item) => (
+        <li key={item.key} title={item.title} className={item.accent ? "key-fact key-fact-accent" : "key-fact"}>
+          {item.label}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function PriceDelta({ price, reference }: { price: number | null; reference: number | null }) {
+  if (price === null || reference === null) return null;
+  const delta = Math.round(price - reference);
+  if (delta === 0) return <span className="price-delta">same price</span>;
+  return (
+    <span className={delta < 0 ? "price-delta price-delta-below" : "price-delta price-delta-above"}>
+      {delta < 0 ? "−" : "+"}
+      {formatEuro(Math.abs(delta))}
+    </span>
+  );
+}
+
+function MarketPanel({
+  searchId,
+  archiveId,
+  detailHref,
+  onNavigate,
+}: {
+  searchId: number;
+  archiveId: number;
+  detailHref: (id: number) => string;
+  onNavigate: (href: string) => void;
+}) {
+  const [market, setMarket] = useState<MarketPosition | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let current = true;
+    setMarket(null);
+    fetchMarketPosition(searchId, archiveId)
+      .then((result) => {
+        if (!current) return;
+        if (result?.comparable) setMarket(result);
+        else setError("Unexpected market response");
+      })
+      .catch((err: Error) => current && setError(err.message));
+    return () => {
+      current = false;
+    };
+  }, [searchId, archiveId]);
+
+  if (error) return null;
+  if (!market) return <p className="muted market-position">Comparing with the search…</p>;
+
+  const carLink = (car: MarketCar) => {
+    if (car.archive_id === null) {
+      return (
+        <a href={car.url} target="_blank" rel="noreferrer">
+          {car.title}
+        </a>
+      );
+    }
+    const href = detailHref(car.archive_id);
+    return (
+      <a href={href} onClick={navigateLink(href, onNavigate)}>
+        {car.title}
+      </a>
+    );
+  };
+  const comparable = market.comparable;
+  const criteria = [
+    comparable.drive,
+    comparable.year !== null ? String(comparable.year) : null,
+    comparable.mileage_min !== null && comparable.mileage_max !== null
+      ? `${numberFormatter.format(comparable.mileage_min)}–${formatKm(comparable.mileage_max)}`
+      : null,
+  ].filter(Boolean);
+  const isCheapest = market.cheapest !== null && market.cheapest.archive_id === archiveId;
+
+  return (
+    <div className="market-position" data-testid="market-position">
+      <div className="market-stats">
+        <div>
+          <span className="market-label">{market.online ? "Price rank" : "Last price would rank"}</span>
+          <strong>
+            {market.rank !== null ? `#${market.rank}` : "–"}
+            <span className="muted"> of {market.online_count}</span>
+          </strong>
+        </div>
+        <div>
+          <span className="market-label">Cheapest in search</span>
+          <strong>{formatEuro(market.cheapest?.price ?? null)}</strong>
+          {isCheapest ? (
+            <span className="price-delta price-delta-below">this car</span>
+          ) : (
+            <PriceDelta price={market.price} reference={market.cheapest?.price ?? null} />
+          )}
+        </div>
+        <div>
+          <span className="market-label">Median of search</span>
+          <strong>{formatEuro(market.median_price)}</strong>
+          <PriceDelta price={market.price} reference={market.median_price} />
+        </div>
+        <div>
+          <span className="market-label">
+            Median of {comparable.count} comparable{criteria.length > 0 ? ` (${criteria.join(" · ")})` : ""}
+          </span>
+          <strong>{formatEuro(comparable.median_price)}</strong>
+          <PriceDelta price={market.price} reference={comparable.median_price} />
+        </div>
+      </div>
+      {market.cheapest && !isCheapest && (
+        <p className="market-line">
+          Cheapest: {carLink(market.cheapest)}
+          {market.cheapest.year !== null ? ` · ${market.cheapest.year}` : ""}
+          {market.cheapest.mileage_km !== null ? ` · ${formatKm(market.cheapest.mileage_km)}` : ""}
+        </p>
+      )}
+      {comparable.cheaper.length > 0 ? (
+        <div className="market-line">
+          Cheaper comparable cars:
+          <ul>
+            {comparable.cheaper.map((car) => (
+              <li key={car.listing_id}>
+                {carLink(car)} · {formatEuro(car.price)}
+                {car.mileage_km !== null ? ` · ${formatKm(car.mileage_km)}` : ""}
+                {car.distance_km !== null ? ` · ${formatKm(car.distance_km)} away` : ""}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : comparable.count > 0 && market.price !== null ? (
+        <p className="market-line">No comparable car is cheaper.</p>
+      ) : null}
+    </div>
+  );
 }
 
 function SellerBlock({ seller, platform }: { seller: ArchiveItemDetail["seller"]; platform: string }) {
@@ -737,6 +921,7 @@ function ArchiveDetail({
               <StatusPill item={item} />
               {item.is_reserved ? <span className="pill">reserved</span> : null}
             </p>
+            {item.key_facts && <KeyFactsRow facts={item.key_facts} />}
             <p className="muted">
               {item.category.join(" › ")}
               {item.city ? ` · ${item.city}` : ""}
@@ -768,6 +953,9 @@ function ArchiveDetail({
             )}
           </div>
         </div>
+        {searchId !== null && (
+          <MarketPanel searchId={searchId} archiveId={archiveId} detailHref={detailHref} onNavigate={onNavigate} />
+        )}
         {item.status === "pending" && (
           <p className="muted">
             This listing is queued for archiving; description, attributes and photos appear after

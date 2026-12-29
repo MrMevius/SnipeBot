@@ -924,6 +924,57 @@ export type ArchiveDuplicate = {
   gone_at: string | null;
 };
 
+export type KeyFacts = {
+  year: number | null;
+  mileage_km: number | null;
+  drive: string | null;
+  tow_hitch: boolean;
+  power_hp: number | null;
+  range_km: number | null;
+  owners: number | null;
+  battery_soh: number | null;
+  color: string | null;
+  country: string | null;
+  distance_km: number | null;
+  seller_type: string | null;
+};
+
+export type MarketCar = {
+  listing_id: number;
+  archive_id: number | null;
+  marketplace: string;
+  title: string;
+  url: string;
+  price: number | null;
+  year: number | null;
+  mileage_km: number | null;
+  distance_km: number | null;
+};
+
+export type MarketPosition = {
+  search_id: number;
+  online: boolean;
+  price: number | null;
+  online_count: number;
+  rank: number | null;
+  median_price: number | null;
+  cheapest: MarketCar | null;
+  comparable: {
+    drive: string | null;
+    year: number | null;
+    mileage_min: number | null;
+    mileage_max: number | null;
+    count: number;
+    median_price: number | null;
+    cheaper: MarketCar[];
+  };
+};
+
+export async function fetchMarketPosition(searchId: number, archiveId: number): Promise<MarketPosition> {
+  const response = await apiFetch(`${API_BASE_URL}/searches/${searchId}/market/${archiveId}`);
+  return parseResponse<MarketPosition>(response);
+}
+
 export type ArchiveItemDetail = ArchiveItemSummary & {
   postcode: string | null;
   license_plate: string | null;
@@ -935,6 +986,7 @@ export type ArchiveItemDetail = ArchiveItemSummary & {
   seller: Record<string, string | number | boolean>;
   stats: { viewCount?: number; favoritedCount?: number; since?: string };
   highlights: string[];
+  key_facts?: KeyFacts;
   is_reserved: boolean;
   images: { id: number; position: number; first_seen_at: string; removed_at: string | null }[];
   price_history: { price: number; observed_at: string }[];
