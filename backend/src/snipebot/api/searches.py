@@ -22,9 +22,11 @@ from snipebot.api.deps import (
     get_request_identity,
 )
 from snipebot.core.metrics import metrics
+from snipebot.domain.car_facts import MarketCar, market_position
 from snipebot.domain.listing_highlights import AWD, RWD, TOW_HITCH, body_color, car_highlights
 from snipebot.domain.marketplace_archive import (
     archive_ids_for,
+    get_archive_item,
     item_colors,
     item_descriptions,
     manually_archive_car,
@@ -716,6 +718,129 @@ def archive_listing(
                 return Response(status_code=204)
             raise HTTPException(status_code=409, detail="This car could not be archived.")
     raise HTTPException(status_code=404, detail="Listing not found.")
+
+
+class MarketCarResponse(BaseModel):
+    listing_id: int
+    archive_id: int | None
+    marketplace: str
+    title: str
+    url: str
+    price: float | None
+    year: int | None
+    mileage_km: int | None
+    distance_km: int | None
+
+
+class ComparableResponse(BaseModel):
+    """Online cars like this one: same drive and year, mileage within the bounds."""
+
+    drive: str | None
+    year: int | None
+    mileage_min: int | None
+    mileage_max: int | None
+    count: int
+    median_price: float | None
+    cheaper: list[MarketCarResponse]
+
+
+class MarketPositionResponse(BaseModel):
+    search_id: int
+    # Whether the car itself is still online in this search.
+    online: bool
+    price: float | None
+    online_count: int
+    # Position by price among the online cars (1 = cheapest), when it has a price.
+    rank: int | None
+    median_price: float | None
+    cheapest: MarketCarResponse | None
+    comparable: ComparableResponse
+
+
+def _float(value: Decimal | None) -> float | None:
+    return float(value) if value is not None else None
+
+
+@router.get("/{search_id}/market/{archive_id}", response_model=MarketPositionResponse)
+def get_market_position(
+    search_id: int,
+    archive_id: int,
+    identity: RequestIdentity = Depends(get_request_identity),
+    db_session: Session = Depends(get_db_session),
+) -> MarketPositionResponse:
+    """How an archived car's price compares with the online cars of a search."""
+    search = _get_owned_search(db_session, identity, search_id)
+    item = get_archive_item(db_session, owner_id=identity.owner_id, archive_id=archive_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Archived listing not found")
+    every_car = list_search_cars(db_session, search, include_archived=True)
+    car = next(
+        (
+            car
+            for car in every_car
+            if any(row.marketplace == item.marketplace and row.item_id == item.item_id for row in car)
+        ),
+        None,
+    )
+    if car is None:
+        raise HTTPException(status_code=404, detail="This car is not part of the search")
+    online = [other for other in list_search_cars(db_session, search) if other[0].gone_at is None]
+    cars = {other[0].id: other for other in [*online, car]}
+    item_ids = [row.item_id for other in cars.values() for row in other]
+    descriptions = item_descriptions(db_session, owner_id=identity.owner_id, item_ids=item_ids)
+    colors = item_colors(db_session, owner_id=identity.owner_id, item_ids=item_ids)
+    archive_ids = archive_ids_for(db_session, owner_id=identity.owner_id, item_ids=item_ids)
+
+    def market_car(group: list[MarketplaceListing]) -> MarketCar:
+        drives = [value for value in _car_facts(group, descriptions, colors).highlights if value in (AWD, RWD)]
+        year, mileage = _car_sort_value(group, "year"), _car_sort_value(group, "mileage")
+        return MarketCar(
+            key=group[0].id,
+            price=group[0].current_price if group[0].gone_at is None else None,
+            year=int(year) if year is not None else None,
+            mileage_km=int(mileage) if mileage is not None else None,
+            drive=drives[0] if drives else None,
+        )
+
+    def response(key: int) -> MarketCarResponse:
+        group = cars[key]
+        main = group[0]
+        facts = market_car(group)
+        return MarketCarResponse(
+            listing_id=main.id,
+            archive_id=next((archive_ids[row.item_id] for row in group if row.item_id in archive_ids), None),
+            marketplace=main.marketplace,
+            title=main.title,
+            url=main.url,
+            price=_float(main.current_price),
+            year=facts.year,
+            mileage_km=facts.mileage_km,
+            distance_km=round(main.distance_meters / 1000) if main.distance_meters is not None else None,
+        )
+
+    this = market_car(car)
+    is_online = car[0].gone_at is None
+    if not is_online:
+        this.price = item.price
+    position = market_position(this, [market_car(other) for other in online])
+    return MarketPositionResponse(
+        search_id=search.id,
+        online=is_online,
+        price=_float(this.price),
+        online_count=position.online_count,
+        rank=position.rank,
+        median_price=_float(position.median_price),
+        cheapest=response(position.cheapest) if position.cheapest is not None else None,
+        comparable=ComparableResponse(
+            drive=this.drive,
+            year=this.year,
+            mileage_min=position.mileage_min,
+            mileage_max=position.mileage_max,
+            count=position.comparable_count,
+            median_price=_float(position.comparable_median),
+            cheaper=[response(key) for key in position.cheaper_comparable],
+        ),
+    )
 
 
 def _car_response(

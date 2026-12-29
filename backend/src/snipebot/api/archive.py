@@ -6,6 +6,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ValidationError
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from snipebot.api.deps import (
@@ -15,7 +16,8 @@ from snipebot.api.deps import (
 )
 from snipebot.core.config import get_settings
 from snipebot.core.metrics import metrics
-from snipebot.domain.listing_highlights import car_highlights
+from snipebot.domain.car_facts import key_facts
+from snipebot.domain.listing_highlights import body_color, car_highlights
 from snipebot.domain.marketplace_archive import (
     ArchiveStore,
     archive_cars,
@@ -35,7 +37,7 @@ from snipebot.domain.marketplace_archive import (
     version_changes,
 )
 from snipebot.persistence.db import get_db_session
-from snipebot.persistence.models import MarketplaceItem
+from snipebot.persistence.models import MarketplaceItem, MarketplaceListing, MarketplaceSearch
 
 router = APIRouter(prefix="/archive", tags=["archive"])
 
@@ -143,6 +145,23 @@ class ArchiveDuplicate(BaseModel):
     gone_at: datetime | None
 
 
+class KeyFactsResponse(BaseModel):
+    """The car's main facts, each only when a listing states it."""
+
+    year: int | None = None
+    mileage_km: int | None = None
+    drive: str | None = None
+    tow_hitch: bool = False
+    power_hp: int | None = None
+    range_km: int | None = None
+    owners: int | None = None
+    battery_soh: float | None = None
+    color: str | None = None
+    country: str | None = None
+    distance_km: int | None = None
+    seller_type: str | None = None
+
+
 class ArchiveItemDetail(ArchiveItemSummary):
     postcode: str | None
     license_plate: str | None
@@ -154,6 +173,7 @@ class ArchiveItemDetail(ArchiveItemSummary):
     seller: dict[str, Any]
     stats: dict[str, Any]
     highlights: list[str]
+    key_facts: KeyFactsResponse
     is_reserved: bool
     images: list[ArchiveImageResponse]
     price_history: list[ArchivePricePoint]
@@ -194,6 +214,39 @@ def _get_owned_item(
     if item is None:
         raise HTTPException(status_code=404, detail="Archived listing not found")
     return item
+
+
+def _key_facts(db_session: Session, item: MarketplaceItem) -> KeyFactsResponse:
+    """Key facts from the saved page and the owner's search listings of this item."""
+    rows = db_session.scalars(
+        select(MarketplaceListing)
+        .join(MarketplaceSearch, MarketplaceSearch.id == MarketplaceListing.search_id)
+        .where(
+            MarketplaceSearch.owner_id == item.owner_id,
+            MarketplaceListing.marketplace == item.marketplace,
+            MarketplaceListing.item_id == item.item_id,
+        )
+    ).all()
+    # Search results state some facts (range, drive) that the saved summary lacks.
+    attributes: dict[str, str] = {}
+    for row in rows:
+        attributes.update(json.loads(row.attributes_json or "{}"))
+    attributes.update(json.loads(item.summary_attributes_json or "{}"))
+    groups = json.loads(item.attribute_groups_json or "[]")
+    highlights = car_highlights([(item.title, attributes, item.description_text)])
+    distances = [row.distance_meters for row in rows if row.distance_meters is not None]
+    seller = json.loads(item.seller_json or "{}")
+    seller_type = seller.get("sellerType") or next((row.seller_type for row in rows if row.seller_type), None)
+    facts = key_facts(
+        title=item.title,
+        attributes=attributes,
+        attribute_groups=groups,
+        description=item.description_text,
+        highlights=highlights,
+        color=body_color(attributes, groups),
+        distance_km=round(min(distances) / 1000) if distances else None,
+    )
+    return KeyFactsResponse(**vars(facts), seller_type=str(seller_type) if seller_type else None)
 
 
 def _detail_response(
@@ -243,6 +296,7 @@ def _detail_response(
         seller=json.loads(item.seller_json or "{}"),
         stats=json.loads(item.stats_json or "{}"),
         highlights=json.loads(item.highlights_json or "[]"),
+        key_facts=_key_facts(db_session, item),
         is_reserved=item.is_reserved,
         images=[
             ArchiveImageResponse(
