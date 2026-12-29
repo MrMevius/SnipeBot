@@ -1,8 +1,6 @@
-from decimal import Decimal
-
 import pytest
 
-from snipebot.domain.car_facts import MarketCar, battery_soh, key_facts, market_position
+from snipebot.domain.car_facts import battery_soh, key_facts
 
 AUTOSCOUT_GROUPS = [
     {"label": "Basis", "items": [{"key": "mileageInKm", "label": "Kilometerstand", "value": "37.634 km"}]},
@@ -75,41 +73,3 @@ def test_key_facts_from_labels_and_search_attributes() -> None:
 )
 def test_battery_soh(text: str, expected: float | None) -> None:
     assert battery_soh([text]) == expected
-
-
-def _car(key, price, year=2024, mileage=50_000, drive="AWD") -> MarketCar:
-    return MarketCar(
-        key=key, price=Decimal(price) if price is not None else None, year=year, mileage_km=mileage, drive=drive
-    )
-
-
-def test_market_position_ranks_and_compares() -> None:
-    car = _car("me", 35_000, mileage=37_634)
-    online = [
-        car,
-        _car("cheapest", 32_900, mileage=149_000),  # too many kilometres to compare
-        _car("cheaper", 34_000, mileage=55_000),
-        _car("rwd", 33_000, mileage=40_000, drive="RWD"),
-        _car("older", 33_500, year=2023, mileage=40_000),
-        _car("dearer", 38_000, mileage=20_000),
-        _car("unpriced", None),
-    ]
-
-    position = market_position(car, online)
-
-    assert position.online_count == 7
-    assert position.rank == 5
-    assert (position.cheapest, position.cheapest_price) == ("cheapest", Decimal(32_900))
-    assert position.median_price == Decimal(33_750)
-    assert position.comparable_count == 2
-    assert position.comparable_median == Decimal(36_000)
-    assert position.cheaper_comparable == ["cheaper"]
-    assert (position.mileage_min, position.mileage_max) == (12_634, 62_634)
-
-
-def test_market_position_without_known_facts_compares_with_all() -> None:
-    car = _car("me", 30_000, year=None, mileage=None, drive=None)
-    position = market_position(car, [_car("a", 29_000), _car("b", 31_000, drive="RWD")])
-    assert position.rank == 2
-    assert position.comparable_count == 2
-    assert position.mileage_min is None

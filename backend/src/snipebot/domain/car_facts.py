@@ -1,4 +1,4 @@
-"""Key facts of one car and its price position within a search.
+"""Key facts of one car.
 
 Platforms state the same facts under different names and in different
 places: the search results (``attributes``), the saved page's attribute
@@ -10,10 +10,8 @@ one of them states it; nothing is guessed.
 from __future__ import annotations
 
 import re
-import statistics
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
-from decimal import Decimal
+from dataclasses import dataclass
 from typing import Any
 
 from snipebot.domain.listing_highlights import AWD, RWD, TOW_HITCH
@@ -153,81 +151,3 @@ def key_facts(
         country=attributes.get("country") or None,
         distance_km=distance_km,
     )
-
-
-# --- Price position within a search ------------------------------------------
-
-# Comparable cars: same drive (when known), same year and this much mileage apart.
-COMPARABLE_MILEAGE_KM = 25_000
-CHEAPER_SHOWN = 3
-
-
-@dataclass
-class MarketCar:
-    """One online car of a search, as needed to place a car's price."""
-
-    key: Any
-    price: Decimal | None
-    year: int | None
-    mileage_km: int | None
-    drive: str | None
-
-
-@dataclass
-class MarketPosition:
-    online_count: int
-    rank: int | None
-    cheapest: Any | None
-    cheapest_price: Decimal | None
-    median_price: Decimal | None
-    comparable_count: int = 0
-    comparable_median: Decimal | None = None
-    cheaper_comparable: list[Any] = field(default_factory=list)
-    mileage_min: int | None = None
-    mileage_max: int | None = None
-
-
-def _median(prices: list[Decimal]) -> Decimal | None:
-    return Decimal(statistics.median(prices)).quantize(Decimal("1")) if prices else None
-
-
-def is_comparable(car: MarketCar, other: MarketCar) -> bool:
-    if car.drive is not None and other.drive != car.drive:
-        return False
-    if car.year is not None and other.year != car.year:
-        return False
-    if car.mileage_km is not None:
-        if other.mileage_km is None:
-            return False
-        return abs(other.mileage_km - car.mileage_km) <= COMPARABLE_MILEAGE_KM
-    return True
-
-
-def market_position(car: MarketCar, online: Sequence[MarketCar]) -> MarketPosition:
-    """Where ``car``'s price stands among the online cars of its search.
-
-    ``online`` may include ``car`` itself; it never counts as its own
-    comparison. Cars without a price only count towards ``online_count``.
-    """
-    priced = sorted((other for other in online if other.price is not None), key=lambda other: other.price)
-    others = [other for other in priced if other.key != car.key]
-    rank = None
-    if car.price is not None:
-        rank = 1 + sum(other.price < car.price for other in others)
-    cheapest = priced[0] if priced else None
-    position = MarketPosition(
-        online_count=len(online),
-        rank=rank,
-        cheapest=cheapest.key if cheapest is not None else None,
-        cheapest_price=cheapest.price if cheapest is not None else None,
-        median_price=_median([other.price for other in priced]),
-    )
-    comparable = [other for other in others if is_comparable(car, other)]
-    position.comparable_count = len(comparable)
-    position.comparable_median = _median([other.price for other in comparable])
-    if car.price is not None:
-        position.cheaper_comparable = [other.key for other in comparable if other.price < car.price][:CHEAPER_SHOWN]
-    if car.mileage_km is not None:
-        position.mileage_min = max(0, car.mileage_km - COMPARABLE_MILEAGE_KM)
-        position.mileage_max = car.mileage_km + COMPARABLE_MILEAGE_KM
-    return position

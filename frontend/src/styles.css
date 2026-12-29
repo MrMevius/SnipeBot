@@ -1261,61 +1261,6 @@ button.archive-thumb.active {
   background: rgba(46, 160, 67, 0.12);
 }
 
-.market-position {
-  margin: 10px 0;
-  padding: 10px 12px;
-  border: 1px solid var(--panel-border);
-  border-radius: 8px;
-  background: var(--input-bg);
-}
-
-.market-stats {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
-}
-
-.market-stats > div {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.market-label {
-  color: var(--muted);
-  font-size: 11px;
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
-}
-
-.market-stats strong {
-  font-size: 18px;
-}
-
-.price-delta {
-  font-size: 12px;
-  color: var(--muted);
-}
-
-.price-delta-below {
-  color: #3fb950;
-}
-
-.price-delta-above {
-  color: #f0883e;
-}
-
-.market-line {
-  margin: 8px 0 0;
-  font-size: 13px;
-}
-
-.market-line ul {
-  margin: 4px 0 0;
-  padding-left: 18px;
-}
-
 .archive-duplicates {
   margin: 8px 0;
   padding: 6px 10px;
@@ -2426,9 +2371,5 @@ a.platform-badge:hover {
   .archive-header h1 {
     font-size: 22px;
     line-height: 1.25;
-  }
-
-  .market-stats {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
