@@ -243,6 +243,40 @@ describe("Archive", () => {
     expect(screen.queryByTestId("market-position")).toBeNull();
   });
 
+  it("draws the price history in whole euros around the prices, with each change", async () => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/archive/3")) {
+        return jsonResponse({
+          ...detail,
+          price_history: [
+            { price: 36000, observed_at: "2026-11-24T14:25:00Z" },
+            { price: 35000, observed_at: "2026-12-16T12:24:00Z" },
+          ],
+        });
+      }
+      return backgroundResponse(url);
+    });
+
+    window.history.pushState({}, "", "/archive/3");
+    render(<App />);
+
+    const chart = await screen.findByRole("img", { name: "Price trend chart" });
+    const labels = Array.from(chart.querySelectorAll(".chart-axis-label:not(.chart-axis-label-x)")).map((label) =>
+      label.textContent?.replace(/\s/g, " "),
+    );
+    // Whole euros, scaled to the prices rather than starting at zero.
+    expect(labels.every((label) => /^€ \d{1,3}(\.\d{3})*$/.test(label ?? ""))).toBe(true);
+    expect(labels).not.toContain("€ 0");
+    expect(chart.querySelector(".chart-change-down")?.textContent?.replace(/\s/g, " ")).toBe("−€ 1.000");
+    expect(chart.querySelector(".chart-axis-label-x")?.textContent).toBe("24 nov");
+    expect(screen.queryByText("Date/time")).toBeNull();
+    // Steps: the old price holds until the change, then the line runs on to now.
+    const vertices = chart.querySelector(".chart-line")?.getAttribute("points")?.split(" ") ?? [];
+    expect(vertices).toHaveLength(4);
+    expect(screen.getByTestId("detail-chart-tooltip").textContent?.replace(/\s/g, " ")).toContain("€ 35.000");
+  });
+
   it("shows an archived listing with photos, description and versions", async () => {
     fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
       const url = String(input);

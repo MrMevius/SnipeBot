@@ -368,6 +368,14 @@ export function TrendChart({
   daysWindow,
   targetPrice,
   currencyDisplayMode = "symbol",
+  formatValue,
+  formatTick,
+  fitToData = false,
+  stepped = false,
+  extendTo,
+  showChanges = false,
+  fillWidth = false,
+  axisTitles = true,
 }: {
   points: Array<{ checked_at: string; price: number }>;
   width: number;
@@ -377,17 +385,44 @@ export function TrendChart({
   daysWindow?: number;
   targetPrice?: number | null;
   currencyDisplayMode?: CurrencyDisplayMode;
+  // Labels of the price axis and tooltip; defaults to formatPrice.
+  formatValue?: (value: number) => string;
+  // Labels of the time axis; defaults to date and time.
+  formatTick?: (date: Date) => string;
+  // Scale the price axis to the prices shown instead of starting at zero.
+  fitToData?: boolean;
+  // A price holds until the next one: draw steps, not slopes.
+  stepped?: boolean;
+  // Continue the last price up to this moment (for example now, or when a listing went).
+  extendTo?: string | null;
+  // Label every price change with its difference.
+  showChanges?: boolean;
+  // Use the full width of the container instead of ``width``.
+  fillWidth?: boolean;
+  axisTitles?: boolean;
 }) {
-  if (points.length === 0) {
-    return <div className="mini-chart-empty">Not enough data</div>;
-  }
-
-  if (!interactive && points.length < 2) {
-    return <div className="mini-chart-empty">Not enough data</div>;
-  }
-
   const gradientIdRef = useRef(`trend-gradient-${Math.random().toString(36).slice(2, 10)}`);
   const [activeIndex, setActiveIndex] = useState<number | null>(interactive ? points.length - 1 : null);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const [measuredWidth, setMeasuredWidth] = useState<number | null>(null);
+
+  useEffect(() => {
+    const element = containerRef.current;
+    if (!fillWidth || !element) {
+      return;
+    }
+    const update = () => {
+      const next = Math.round(element.getBoundingClientRect().width);
+      if (next > 0) setMeasuredWidth(next);
+    };
+    update();
+    if (typeof ResizeObserver === "undefined") {
+      return;
+    }
+    const observer = new ResizeObserver(update);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [fillWidth, points.length]);
 
   useEffect(() => {
     if (!interactive) {
@@ -400,6 +435,19 @@ export function TrendChart({
       return Math.min(previous, points.length - 1);
     });
   }, [interactive, points.length]);
+
+  if (points.length === 0) {
+    return <div className="mini-chart-empty">Not enough data</div>;
+  }
+
+  if (!interactive && points.length < 2) {
+    return <div className="mini-chart-empty">Not enough data</div>;
+  }
+
+  if (fillWidth && measuredWidth !== null) {
+    width = measuredWidth;
+  }
+  const valueLabel = formatValue ?? ((value: number) => formatPrice(value, currencyDisplayMode));
 
   const padding = interactive
     ? { left: 58, right: 20, top: 24, bottom: 50 }
@@ -416,20 +464,41 @@ export function TrendChart({
 
   const prices = pointsWithTs.map((point) => point.price);
   const highestMeasuredPrice = Math.max(...prices);
+  const lowestMeasuredPrice = Math.min(...prices);
   const intervals = 4;
-  const yMaxRaw = Math.max(highestMeasuredPrice * 1.2, 1);
-  const yStep = getNiceStep(yMaxRaw, intervals);
-  const yMax = Math.ceil(yMaxRaw / yStep) * yStep;
-  const range = Math.max(yMax, 0.0001);
+  let yMin = 0;
+  let yMax: number;
+  let yStep: number;
+  if (fitToData) {
+    // Room above and below the prices; a single price gets 5% either way.
+    const spread = highestMeasuredPrice - lowestMeasuredPrice;
+    const margin = spread > 0 ? spread * 0.25 : Math.max(highestMeasuredPrice * 0.05, 1);
+    yStep = getNiceStep(spread + 2 * margin, intervals);
+    yMin = Math.max(0, Math.floor((lowestMeasuredPrice - margin) / yStep) * yStep);
+    yMax = Math.ceil((highestMeasuredPrice + margin) / yStep) * yStep;
+  } else {
+    const yMaxRaw = Math.max(highestMeasuredPrice * 1.2, 1);
+    yStep = getNiceStep(yMaxRaw, intervals);
+    yMax = Math.ceil(yMaxRaw / yStep) * yStep;
+  }
+  const range = Math.max(yMax - yMin, 0.0001);
 
   const nowTs = Date.now();
   const fallbackMinTs = pointsWithTs[0].timestamp ?? nowTs;
-  const fallbackMaxTs = pointsWithTs[pointsWithTs.length - 1].timestamp ?? nowTs;
+  const extendToTs = extendTo ? new Date(extendTo).getTime() : NaN;
+  const lastTs = pointsWithTs[pointsWithTs.length - 1].timestamp ?? nowTs;
+  const fallbackMaxTs = Number.isNaN(extendToTs) ? lastTs : Math.max(lastTs, extendToTs);
   const windowEndTs = interactive && daysWindow ? nowTs : fallbackMaxTs;
   const windowStartTs = interactive && daysWindow
     ? windowEndTs - daysWindow * 24 * 60 * 60 * 1000
     : fallbackMinTs;
   const timeRange = Math.max(windowEndTs - windowStartTs, 1);
+  if (interactive) {
+    // Room for the longest price label left of the axis.
+    const longest = Math.max(valueLabel(yMax).length, valueLabel(yMin).length);
+    padding.left = Math.max(padding.left, 14 + longest * 6.5 + (axisTitles ? 18 : 0));
+    if (!axisTitles) padding.bottom = 30;
+  }
   const chartWidth = Math.max(width - padding.left - padding.right, 1);
   const chartHeight = Math.max(height - padding.top - padding.bottom, 1);
 
@@ -438,19 +507,50 @@ export function TrendChart({
       ? index / Math.max(pointsWithTs.length - 1, 1)
       : (point.timestamp - windowStartTs) / timeRange;
     const x = padding.left + Math.min(Math.max(xRatio, 0), 1) * chartWidth;
-    const normalized = point.price / range;
+    const normalized = (point.price - yMin) / range;
     const y = height - padding.bottom - normalized * chartHeight;
     return { x, y, point };
   });
 
-  const polyline = coordinates
-    .map((coordinate) => `${coordinate.x},${coordinate.y}`)
+  // The drawn line: points, or steps that hold each price until the next.
+  const lineVertices: Array<{ x: number; y: number }> = [];
+  coordinates.forEach((coordinate, index) => {
+    if (stepped && index > 0) {
+      lineVertices.push({ x: coordinate.x, y: coordinates[index - 1].y });
+    }
+    lineVertices.push({ x: coordinate.x, y: coordinate.y });
+  });
+  if (stepped && !Number.isNaN(extendToTs)) {
+    const last = coordinates[coordinates.length - 1];
+    const endX = padding.left + Math.min(Math.max((extendToTs - windowStartTs) / timeRange, 0), 1) * chartWidth;
+    if (endX > last.x) lineVertices.push({ x: endX, y: last.y });
+  }
+
+  const polyline = lineVertices
+    .map((vertex) => `${vertex.x},${vertex.y}`)
     .join(" ");
 
   const areaPath =
-    `M ${coordinates[0].x} ${height - padding.bottom} ` +
-    coordinates.map((coordinate) => `L ${coordinate.x} ${coordinate.y}`).join(" ") +
-    ` L ${coordinates[coordinates.length - 1].x} ${height - padding.bottom} Z`;
+    `M ${lineVertices[0].x} ${height - padding.bottom} ` +
+    lineVertices.map((vertex) => `L ${vertex.x} ${vertex.y}`).join(" ") +
+    ` L ${lineVertices[lineVertices.length - 1].x} ${height - padding.bottom} Z`;
+
+  const changeLabels = showChanges
+    ? coordinates.flatMap((coordinate, index) => {
+        if (index === 0) return [];
+        const delta = coordinate.point.price - coordinates[index - 1].point.price;
+        if (delta === 0) return [];
+        // Just below the new price, right of the step: the tooltip sits above the point.
+        return [
+          {
+            x: coordinate.x,
+            y: coordinate.y + 14,
+            text: `${delta < 0 ? "−" : "+"}${valueLabel(Math.abs(delta))}`,
+            down: delta < 0,
+          },
+        ];
+      })
+    : [];
 
   const activePoint =
     interactive && activeIndex !== null ? coordinates[Math.min(activeIndex, coordinates.length - 1)] : null;
@@ -459,20 +559,23 @@ export function TrendChart({
     ? Math.min(Math.max(activePoint.x, 92), width - 92)
     : 0;
 
+  const yLines = fitToData ? Math.max(1, Math.round(range / yStep)) : 4;
   const yAxisTicks = interactive
-    ? [0, 1, 2, 3, 4].map((line) => ({
-        y: padding.top + (line * chartHeight) / 4,
-        value: yMax - (line * yMax) / 4,
+    ? Array.from({ length: yLines + 1 }, (_, line) => ({
+        y: padding.top + (line * chartHeight) / yLines,
+        value: yMax - (line * range) / yLines,
       }))
     : [];
 
+  // About one time label per 140 pixels, at least two.
+  const xIntervals = fillWidth ? Math.max(1, Math.min(8, Math.floor(chartWidth / 140))) : 4;
   const xAxisTicks = interactive
-    ? [0, 1, 2, 3, 4].map((tick) => {
-        const ratio = tick / 4;
+    ? Array.from({ length: xIntervals + 1 }, (_, tick) => {
+        const ratio = tick / xIntervals;
         const timestamp = windowStartTs + ratio * timeRange;
         return {
           x: padding.left + ratio * chartWidth,
-          label: formatDateTime(new Date(timestamp)),
+          label: (formatTick ?? formatDateTime)(new Date(timestamp)),
         };
       })
     : [];
@@ -486,7 +589,7 @@ export function TrendChart({
   const targetLineY = hasTargetLine
     ? height -
       padding.bottom -
-      Math.min(Math.max((targetPrice as number) / range, 0), 1) * chartHeight
+      Math.min(Math.max(((targetPrice as number) - yMin) / range, 0), 1) * chartHeight
     : null;
 
   function handleKeyDown(event: KeyboardEvent<SVGSVGElement>) {
@@ -539,7 +642,7 @@ export function TrendChart({
   }
 
   return (
-    <div className={className ?? "detail-chart"}>
+    <div className={className ?? "detail-chart"} ref={containerRef}>
       <svg
         className="detail-chart-svg"
         viewBox={`0 0 ${width} ${height}`}
@@ -581,7 +684,7 @@ export function TrendChart({
               y2={tick.y}
             />
             <text className="chart-axis-label" x={padding.left - 8} y={tick.y + 4} textAnchor="end">
-              {formatPrice(tick.value, currencyDisplayMode)}
+              {valueLabel(tick.value)}
             </text>
           </g>
         ))}
@@ -605,18 +708,22 @@ export function TrendChart({
             </text>
           </g>
         ))}
-        <text className="chart-axis-title" x={(padding.left + width - padding.right) / 2} y={height - 10}>
-          Date/time
-        </text>
-        <text
-          className="chart-axis-title"
-          x={18}
-          y={(padding.top + height - padding.bottom) / 2}
-          transform={`rotate(-90 18 ${(padding.top + height - padding.bottom) / 2})`}
-          textAnchor="middle"
-        >
-          Price
-        </text>
+        {axisTitles && (
+          <>
+            <text className="chart-axis-title" x={(padding.left + width - padding.right) / 2} y={height - 10}>
+              Date/time
+            </text>
+            <text
+              className="chart-axis-title"
+              x={18}
+              y={(padding.top + height - padding.bottom) / 2}
+              transform={`rotate(-90 18 ${(padding.top + height - padding.bottom) / 2})`}
+              textAnchor="middle"
+            >
+              Price
+            </text>
+          </>
+        )}
 
         <path d={areaPath} className="chart-area" fill={`url(#${gradientIdRef.current})`} />
         <polyline points={polyline} className="chart-line" fill="none" />
@@ -641,6 +748,18 @@ export function TrendChart({
             </text>
           </g>
         ) : null}
+
+        {changeLabels.map((label, index) => (
+          <text
+            key={`change-${index}`}
+            className={label.down ? "chart-change-label chart-change-down" : "chart-change-label chart-change-up"}
+            x={label.x > width - padding.right - 90 ? label.x - 8 : label.x + 8}
+            y={label.y + 4}
+            textAnchor={label.x > width - padding.right - 90 ? "end" : "start"}
+          >
+            {label.text}
+          </text>
+        ))}
 
         {coordinates.map((coordinate, index) => (
           <g key={`${coordinate.point.checked_at}-${index}`}>
@@ -668,7 +787,7 @@ export function TrendChart({
           data-testid="detail-chart-tooltip"
           style={{ left: `${tooltipLeft}px`, top: `${activePoint.y - 8}px` }}
         >
-          <strong>{formatPrice(activePoint.point.price, currencyDisplayMode)}</strong>
+          <strong>{valueLabel(activePoint.point.price)}</strong>
           <span>{formatDateTime(activePoint.point.checked_at)}</span>
         </div>
       ) : null}
