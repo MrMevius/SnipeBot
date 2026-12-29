@@ -774,6 +774,36 @@ td {
   height: 260px;
 }
 
+.detail-chart-wide {
+  max-width: none;
+  height: 240px;
+}
+
+.detail-chart-wide .chart-grid {
+  stroke: var(--panel-border);
+}
+
+.detail-chart-wide .chart-axis {
+  stroke: var(--muted);
+}
+
+.detail-chart-wide .chart-axis-label {
+  fill: var(--muted);
+}
+
+.chart-change-label {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.chart-change-down {
+  fill: #3fb950;
+}
+
+.chart-change-up {
+  fill: #f0883e;
+}
+
 .detail-chart-svg {
   display: block;
   width: 100%;

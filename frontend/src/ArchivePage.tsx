@@ -64,6 +64,12 @@ function formatDate(value: string | null | undefined): string {
   return date.toLocaleString("nl-NL", { dateStyle: "short", timeStyle: "short" });
 }
 
+const chartDateFormatter = new Intl.DateTimeFormat("nl-NL", { day: "numeric", month: "short" });
+
+function formatChartDate(date: Date): string {
+  return chartDateFormatter.format(date).replace(".", "");
+}
+
 function formatBytes(bytes: number): string {
   if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
   if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
@@ -942,7 +948,21 @@ function ArchiveDetail({
       <section className="panel">
         <h2>Price history</h2>
         {chartPoints.length > 0 ? (
-          <TrendChart points={chartPoints} width={860} height={260} className="detail-chart" interactive />
+          <TrendChart
+            points={chartPoints}
+            width={860}
+            height={240}
+            className="detail-chart detail-chart-wide"
+            interactive
+            fitToData
+            stepped
+            showChanges
+            fillWidth
+            axisTitles={false}
+            extendTo={item.gone_at ?? new Date().toISOString()}
+            formatValue={formatEuro}
+            formatTick={formatChartDate}
+          />
         ) : (
           <p className="muted">No prices recorded.</p>
         )}
