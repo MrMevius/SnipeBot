@@ -208,7 +208,7 @@ describe("Archive", () => {
     expect(screen.getByText("Gepflegtes Auto").tagName).toBe("STRONG");
   });
 
-  it("shows key facts and the price position within the search", async () => {
+  it("shows the key facts of a listing", async () => {
     fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.endsWith("/archive/3")) {
@@ -230,34 +230,6 @@ describe("Archive", () => {
           },
         });
       }
-      if (url.endsWith("/searches/7/market/3")) {
-        return jsonResponse({
-          search_id: 7,
-          online: true,
-          price: 21000,
-          online_count: 84,
-          rank: 6,
-          median_price: 24900,
-          cheapest: {
-            listing_id: 50, archive_id: 5, marketplace: "autoscout24", title: "Cheapest Golf",
-            url: "https://example.test/5", price: 18900, year: 2024, mileage_km: 149000, distance_km: 285,
-          },
-          comparable: {
-            drive: "AWD",
-            year: 2024,
-            mileage_min: 12634,
-            mileage_max: 62634,
-            count: 9,
-            median_price: 25900,
-            cheaper: [
-              {
-                listing_id: 60, archive_id: 6, marketplace: "marktplaats", title: "Cheaper Golf",
-                url: "https://example.test/6", price: 20500, year: 2024, mileage_km: 55000, distance_km: 116,
-              },
-            ],
-          },
-        });
-      }
       return backgroundResponse(url);
     });
 
@@ -268,15 +240,7 @@ describe("Archive", () => {
     for (const text of ["2024", "37.634 km", "AWD", "498 hp", "629 km range", "SoH 94,5%", "1 owner", "Tow hitch", "291 km"]) {
       expect(facts.textContent).toContain(text);
     }
-    const market = (await screen.findByTestId("market-position")).textContent?.replace(/\s/g, " ") ?? "";
-    expect(market).toContain("#6 of 84");
-    expect(market).toContain("+€ 2.100");
-    expect(market).toContain("−€ 3.900");
-    expect(market).toContain("Median of 9 comparable (AWD · 2024 · 12.634–62.634 km)");
-    expect(market).toContain("−€ 4.900");
-    const cheaper = screen.getByRole("link", { name: "Cheaper Golf" });
-    expect(cheaper.getAttribute("href")).toBe("/searches/7/listings/6");
-    expect(screen.getByRole("link", { name: "Cheapest Golf" }).getAttribute("href")).toBe("/searches/7/listings/5");
+    expect(screen.queryByTestId("market-position")).toBeNull();
   });
 
   it("shows an archived listing with photos, description and versions", async () => {

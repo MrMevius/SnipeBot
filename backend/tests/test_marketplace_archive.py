@@ -492,51 +492,24 @@ def test_archive_api(settings, tmp_path) -> None:
         app.dependency_overrides.pop(get_archive_store, None)
 
 
-def test_key_facts_and_market_position(settings) -> None:
+def test_key_facts(settings) -> None:
     fetcher = FakeFetcher()
     images = FakeImages()
     search_id = _create_search(fetcher)
     fetcher.listing_pages["m1"] = listing_page_html(1, description="Accu SoH: 94,5%")
-    payload = search_payload(
-        [
-            listing(1, price_cents=1500000, mileage=64500),
-            listing(2, price_cents=1400000, mileage=60000),  # comparable and cheaper
-            listing(3, price_cents=1300000, mileage=150000),  # cheapest, not comparable
-            listing(4, price_cents=1600000, mileage=70000),  # comparable, dearer
-        ]
-    )
-    _check_search(fetcher, settings, payload)
+    _check_search(fetcher, settings, search_payload([listing(1, mileage=64500)]))
     _archive(fetcher, images, settings)
-    ids = {item_id: _item(item_id).id for item_id in ("m1", "m2", "m3", "m4")}
+    archive_id = _item("m1").id
     client = TestClient(app)
 
-    facts = client.get(f"/archive/{ids['m1']}").json()["key_facts"]
+    facts = client.get(f"/archive/{archive_id}").json()["key_facts"]
     assert facts["year"] == 2021
     assert facts["mileage_km"] == 64500
     assert facts["battery_soh"] == 94.5
     assert facts["distance_km"] == 12
     assert facts["seller_type"] == "CONSUMER"
 
-    market = client.get(f"/searches/{search_id}/market/{ids['m1']}").json()
-    assert market["online"] is True
-    assert (market["price"], market["online_count"], market["rank"]) == (15000.0, 4, 3)
-    assert market["median_price"] == 14500.0
-    assert market["cheapest"]["archive_id"] == ids["m3"]
-    assert market["cheapest"]["price"] == 13000.0
-    comparable = market["comparable"]
-    assert (comparable["year"], comparable["mileage_min"], comparable["mileage_max"]) == (2021, 39500, 89500)
-    assert (comparable["count"], comparable["median_price"]) == (2, 15000.0)
-    assert [car["archive_id"] for car in comparable["cheaper"]] == [ids["m2"]]
-
-    # A car that left the platform is placed by its last price among the online cars.
-    remaining = [row for row in payload["listings"] if row["itemId"] != "m1"]
-    _check_search(fetcher, settings, search_payload(remaining))
-    gone = client.get(f"/searches/{search_id}/market/{ids['m1']}").json()
-    assert (gone["online"], gone["online_count"]) == (False, 3)
-    assert gone["rank"] == 3
-
-    assert client.get(f"/searches/{search_id}/market/999999").status_code == 404
-    assert client.get(f"/searches/{search_id}/market/{ids['m1']}", headers={"x-owner-id": "other"}).status_code == 404
+    assert client.get(f"/searches/{search_id}/market/{archive_id}").status_code == 404
 
 
 def test_manually_archived_listing_stays_out_of_active_search_after_check(settings) -> None:
